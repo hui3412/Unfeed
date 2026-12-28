@@ -21,7 +21,7 @@ android {
         versionCode = (System.getenv("UNFEED_VERSION") ?: "1").toInt()
         versionName = "0.1.$versionCode"
         ndk { abiFilters += if (emulator) "x86_64" else "arm64-v8a" }
-        externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_static", "-DCMAKE_BUILD_TYPE=Release") } }
+        externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_static", "-DCMAKE_BUILD_TYPE=Release"); targets += "unfeed_whisper" } }
     }
     signingConfigs {
         if (keystorePath != null) create("release") {

@@ -97,7 +97,11 @@ fun ChatScreen(account: Account, id: String, go: Navigator) {
     LaunchedEffect(account, id) { runCatching { repository.refresh(id) } }
     LaunchedEffect(account, id, newest, chat?.request) {
         if (newest != null && chat?.request == false) { repository.markRead(id) }
-        if (list.firstVisibleItemIndex <= 1) list.animateScrollToItem(0)
+    }
+    val last = messages.firstOrNull()
+    LaunchedEffect(last?.id) {
+        // Follow new messages, unless the person is reading further up. Their own message always comes into view.
+        if (last != null && (last.senderId == me?.id || list.firstVisibleItemIndex <= 2)) list.scrollToItem(0)
     }
     LaunchedEffect(list, account, id) {
         snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.distinctUntilChanged()

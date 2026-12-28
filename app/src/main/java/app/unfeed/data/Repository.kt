@@ -141,8 +141,11 @@ class Repository(
         share, reactions, reply, edited || (old != null && old.edited), forwarded,
     )
 
-    /** Saves a conversation from the server. With [notify], unread messages this phone hasn't seen count as new. */
-    private suspend fun store(remote: RemoteConversation, notify: Boolean = false, knowsRequest: Boolean = true): Conversation {
+    /**
+     * Saves a conversation from the server. With [notify], unread messages this phone hasn't seen count as new.
+     * The inbox list only has the last few messages, so without [complete] there may be older ones.
+     */
+    private suspend fun store(remote: RemoteConversation, notify: Boolean = false, complete: Boolean = false): Conversation {
         val fresh = mutableListOf<Message>()
         val saved = lock.withLock {
             val old = dao.conversation(remote.id)
@@ -157,9 +160,9 @@ class Repository(
             val base = Conversation(
                 remote.id, provider.service, remote.threadId.ifEmpty { old?.threadId.orEmpty() }, remote.group, remote.title, remote.image,
                 remote.users, maxOf(remote.lastActivity, old?.lastActivity ?: 0), if (openConversation == remote.id) 0 else remote.unread,
-                remote.muted, remote.pinned, if (knowsRequest) remote.request else old?.request ?: remote.request,
+                remote.muted, remote.pinned, remote.request,
                 (old?.readUpTo.orEmpty().keys + remote.readUpTo.keys).associateWith { maxOf(old?.readUpTo?.get(it) ?: 0, remote.readUpTo[it] ?: 0) },
-                if (gap) remote.cursor else old!!.cursor, if (gap) remote.hasOlder || remote.cursor.isEmpty() else old!!.hasOlder,
+                if (gap) remote.cursor else old!!.cursor, if (gap) remote.hasOlder || (!complete && remote.cursor.isEmpty()) else old!!.hasOlder,
                 draft = old?.draft.orEmpty(),
             )
             base.copy(preview = preview(dao.newest(remote.id), base)).also { dao.save(it) }
@@ -202,7 +205,7 @@ class Repository(
                 delay(wait)
                 try {
                     val isNew = dao.conversation(id) == null
-                    val c = store(provider.conversation(id), notify)
+                    val c = store(provider.conversation(id), notify, true)
                     if (isNew && notify && c.unread > 0) dao.newest(id)?.takeIf { it.senderId != myId }?.let { onIncoming(c, it) }
                     return@launch
                 } catch (e: ProviderException) {
@@ -214,7 +217,7 @@ class Repository(
 
     // What the screens can do. These throw ProviderException.
 
-    suspend fun refresh(id: String): Conversation = store(provider.conversation(id))
+    suspend fun refresh(id: String): Conversation = store(provider.conversation(id), complete = true)
 
     suspend fun loadOlder(id: String) {
         val c = dao.conversation(id) ?: return
@@ -309,7 +312,7 @@ class Repository(
     /** The conversation with a person, or null if there is none yet. */
     suspend fun conversationWith(person: Person): Conversation? {
         findLocal(person)?.let { return it }
-        return try { store(provider.conversationWith(person)) } catch (e: ProviderException) { if (e.code == "not_found") null else throw e }
+        return try { store(provider.conversationWith(person), complete = true) } catch (e: ProviderException) { if (e.code == "not_found") null else throw e }
     }
 
     private suspend fun findLocal(person: Person) = dao.directConversations().firstOrNull { it.people.singleOrNull()?.id == person.id }

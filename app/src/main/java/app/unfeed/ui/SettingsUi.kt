@@ -169,7 +169,7 @@ private fun Privacy(prefs: Prefs, set: Change) {
     Heading("Stored on this phone")
     Info("Messages, transcripts and downloaded media, in storage other apps can't read. Your Instagram session is also encrypted with a key held by Android. Pages from Instagram keep their own cookies. None of this goes into Android's backup.")
     Heading("Sent to Instagram")
-    Info("What you write, record, search and open, and read receipts and typing unless you turn them off. Instagram can also see your internet address, as in its own app. Opening a Story here doesn't tell its owner.")
+    Info("What you write, record, search and open, and read receipts and typing unless you turn them off. Instagram can also see your internet address, as in its own app. Unfeed doesn't report which Stories you watched.")
     Heading("Sent to others")
     Info("Hugging Face sees your internet address when you download a speech model. Nothing else is sent to anyone: Unfeed has no server, ads or statistics.")
     Heading("Good to know")

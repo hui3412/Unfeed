@@ -11,7 +11,7 @@ val emulator = providers.gradleProperty("emulator").isPresent
 
 android {
     namespace = "app.unfeed"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
@@ -42,7 +42,16 @@ android {
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.31.6" } }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.maxParallelForks = 2
+            it.maxHeapSize = "2g"
+            it.systemProperty("robolectric.graphicsMode", "NATIVE")
+            it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+            it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+        }
+    }
     // The list of dependencies Google Play wants is random bytes, which would spoil small updates.
     dependenciesInfo { includeInApk = false; includeInBundle = false }
     packaging { resources.excludes += setOf("META-INF/*.version", "META-INF/versions/**", "META-INF/{AL2.0,LGPL2.1}", "kotlin/**", "DebugProbesKt.bin") }
@@ -76,4 +85,9 @@ dependencies {
     implementation(libs.serialization)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.test.core)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.test)
+    debugImplementation(libs.compose.test.manifest)
 }

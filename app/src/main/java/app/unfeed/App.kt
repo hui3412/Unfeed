@@ -175,6 +175,7 @@ class App : Application(), SingletonImageLoader.Factory {
         val index = message.attachments.indexOfFirst { it.kind == "audio" || it.kind == "video" }
         val a = message.attachments[index]
         if (a.localPath.isNotEmpty() && File(a.localPath).exists()) return File(a.localPath)
+        if (a.url == "demo:voice") return File(cacheDir, "demo.mp3").also { f -> resources.openRawResource(R.raw.demo_voice).use { i -> f.outputStream().use { i.copyTo(it) } } }
         return try { media.get(message.id + "-" + index, a.url) } catch (e: LinkExpired) {
             val repository = account!!.repository
             repository.refresh(message.conversationId)

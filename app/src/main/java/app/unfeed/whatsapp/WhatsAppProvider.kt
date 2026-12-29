@@ -36,7 +36,8 @@ class WhatsAppProvider(database: File, private val listener: MessagingProvider.L
         val e = json.parseToJsonElement(raw).jsonObject
         when (e.text("type")) {
             "code" -> linkFlow.value = LinkState(e.text("code"))
-            "linkError" -> linkFlow.value = LinkState(error = e.text("error"))
+            // A connection that breaks before there is a code is reported by requestCode instead.
+            "linkError" -> if (e.text("error") != "expired" || linkFlow.value.code.isNotEmpty()) linkFlow.value = LinkState(error = e.text("error"))
             "linked" -> { linkFlow.value = LinkState(linked = true); onLinked() }
             else -> parseEvent(e)?.let { listener.onEvent(it) }
         }

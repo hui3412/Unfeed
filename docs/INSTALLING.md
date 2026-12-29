@@ -12,6 +12,15 @@ Needs Android 10 or newer and a 64-bit ARM phone, which is nearly every phone so
 
 You can look around with **Look around first** before signing in.
 
+## Link WhatsApp
+
+1. In Unfeed, tap **Link WhatsApp** on the first screen, or **Add WhatsApp** in Profile.
+2. Enter your number with the country code and tap **Get a code**, then **Copy**.
+3. In WhatsApp, open **Linked devices** (on Android in the ⋮ menu, on iPhone in Settings) > **Link a device** > **Link with phone number instead**, and enter the code.
+4. Go back to Unfeed. Your phone then sends the recent chats, which can take a few minutes.
+
+To undo it: Unfeed > Settings > **Unlink**, or remove "Unfeed" under Linked devices in WhatsApp.
+
 ## Update
 
 1. Open the page again (in the app: Settings > About > Check for updates).

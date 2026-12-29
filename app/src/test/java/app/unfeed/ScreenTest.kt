@@ -8,7 +8,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import app.unfeed.data.Transcript
 import app.unfeed.data.ThemeMode
-import app.unfeed.messaging.Person
+import app.unfeed.demo.DemoProvider
+import app.unfeed.messaging.*
 import app.unfeed.ui.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -51,7 +52,7 @@ class ScreenTest {
         demo(ThemeMode.DARK); shot("inbox-dark")
         rule.onNodeWithText("Emma").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Transcribe").fetchSemanticsNodes().isNotEmpty() }
-        runBlocking { app.account!!.repository.dao.save(Transcript("c-emma-2", "c-emma", "en,fr", "It went really well! On a fini par marcher le long du canal, and I found that bookshop you told me about.", model = "base", createdAt = 1)) }
+        runBlocking { app.account("demo")!!.repository.dao.save(Transcript("c-emma-2", "c-emma", "en,fr", "It went really well! On a fini par marcher le long du canal, and I found that bookshop you told me about.", model = "base", createdAt = 1)) }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Copy").fetchSemanticsNodes().isNotEmpty() }
         shot("voice-dark")
         rule.onNodeWithContentDescription("Back").performClick()
@@ -84,5 +85,42 @@ class ScreenTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Recent").fetchSemanticsNodes().isNotEmpty() }
         shot("friends-dark")
         rule.onNodeWithText("Julia").performClick(); shot("person-dark")
+    }
+
+    @Test fun linkScreen() {
+        show(ThemeMode.LIGHT); rule.onNodeWithText("Link WhatsApp").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Get a code").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Get a code").assertIsNotEnabled()
+        rule.onNode(hasSetTextAction()).performTextReplacement("+1 514 555 0199")
+        rule.onNodeWithText("Get a code").assertIsEnabled(); shot("whatsapp-link")
+    }
+
+    /** A made-up WhatsApp next to the demo. */
+    private class Second(private val demo: DemoProvider, private val listener: MessagingProvider.Listener) : MessagingProvider by demo {
+        override val service = "whatsapp"
+        override val name = "WhatsApp"
+        override val capabilities = Capabilities(requests = false, serverHistory = false)
+        override fun connect() = runBlocking {
+            val sam = Person("15145550199@s.whatsapp.net", "15145550199@s.whatsapp.net", "+15145550199", "Sam")
+            listener.onEvent(ProviderEvent.Inbox(Person("me@s.whatsapp.net", "me@s.whatsapp.net", "+15145550100", "Me"), ConversationPage()))
+            listener.onEvent(ProviderEvent.History(RemoteConversation(sam.id, sam.id, users = listOf(sam), lastActivity = System.currentTimeMillis(), unread = 1, partial = true,
+                messages = listOf(RemoteMessage("w1", sam.id, senderId = sam.id, timestamp = System.currentTimeMillis(), text = "Hello from WhatsApp")))))
+            listener.onEvent(ProviderEvent.Status(ConnectionStatus(ConnectionState.NEEDS_ATTENTION, "logged_out")))
+        }
+    }
+
+    @Test fun twoAccounts() {
+        demo(ThemeMode.LIGHT)
+        app.add(app.make("whatsapp") { Second(DemoProvider(it, app.scope), it) })
+        rule.waitUntil(8_000) { rule.onAllNodesWithText("Hello from WhatsApp").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("WhatsApp is no longer linked.").assertExists(); shot("two-inbox")
+        rule.onNodeWithText("Sam").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Message").fetchSemanticsNodes().isNotEmpty() }
+        shot("two-chat")
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("Profile").performClick(); shot("two-profile")
+        rule.onNodeWithText("Settings").performClick()
+        rule.onNodeWithText("Unlink").performScrollTo().performClick()
+        rule.onNodeWithText("Unlink WhatsApp?").assertExists(); shot("two-unlink")
     }
 }

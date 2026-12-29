@@ -23,6 +23,7 @@ import app.unfeed.transcribe.Transcriber
 import app.unfeed.transcribe.WhisperEngine
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import androidx.annotation.VisibleForTesting
 import coil3.Uri
 import coil3.decode.DataSource
 import coil3.decode.ImageSource
@@ -74,6 +75,9 @@ class App : Application(), SingletonImageLoader.Factory {
     fun account(service: String) = accountsFlow.value.firstOrNull { it.service == service }
     /** A WhatsApp account whose code hasn't been entered yet. */
     private var linking: Account? = null
+    private var linkedAt = 0L
+    /** While the person enters the code in WhatsApp, and while the first chats arrive, Android must not pause Unfeed. */
+    val busyLinking get() = linking != null || (linkedAt != 0L && SystemClock.elapsedRealtime() - linkedAt < FIRST_SYNC)
 
     // The connections stay open while anyone needs them: the screen, the service, a worker or a reply.
     private val holders = mutableSetOf<String>()
@@ -132,7 +136,7 @@ class App : Application(), SingletonImageLoader.Factory {
     private val whatsAppKeys by lazy { File(noBackupFilesDir, "whatsapp").apply { mkdirs() } }
     private fun makeWhatsApp() = make("whatsapp") { WhatsAppProvider(File(whatsAppKeys, "keys.db"), it, ::finishLinking) }
 
-    private fun make(service: String, provide: (Repository) -> MessagingProvider): Account {
+    @VisibleForTesting internal fun make(service: String, provide: (Repository) -> MessagingProvider): Account {
         // One instance per file, so every screen hears about every change.
         val db = synchronized(databases) { databases.getOrPut(service) { UnfeedDb.open(this, service) } }
         val repository = Repository(db.dao(), scope, settings, service = service)
@@ -153,7 +157,7 @@ class App : Application(), SingletonImageLoader.Factory {
         return Account(repository, provider, listOf(watcher, cleaner))
     }
 
-    @Synchronized private fun add(a: Account) {
+    @VisibleForTesting @Synchronized internal fun add(a: Account) {
         accountsFlow.value = (accountsFlow.value.filter { it.service != a.service } + a).sortedBy { it.service }
         tellOnline(a)
         if (holders.isNotEmpty()) connect(a)
@@ -183,18 +187,27 @@ class App : Application(), SingletonImageLoader.Factory {
 
     /** Starts linking WhatsApp. The account appears once the code was entered in WhatsApp. */
     @Synchronized fun startLinking(): WhatsAppProvider {
-        cancelLinking()
+        dropLinking()
         account("whatsapp")?.let(::close)
-        return makeWhatsApp().also { linking = it }.provider as WhatsAppProvider
+        val a = makeWhatsApp()
+        linking = a
+        ConnectionService.update(this)
+        return a.provider as WhatsAppProvider
     }
 
     /** Leaving the screen. If WhatsApp was linked before, its messages stay readable. */
     @Synchronized fun cancelLinking() {
-        val a = linking ?: return
+        if (!dropLinking()) return
+        if (settings.now.whatsapp) runCatching { add(makeWhatsApp()) }
+        ConnectionService.update(this)
+    }
+
+    private fun dropLinking(): Boolean {
+        val a = linking ?: return false
         linking = null
         a.stopJobs()
         scope.launch(Dispatchers.IO) { a.provider.disconnect() }
-        if (settings.now.whatsapp) add(makeWhatsApp())
+        return true
     }
 
     private fun finishLinking() {
@@ -204,9 +217,12 @@ class App : Application(), SingletonImageLoader.Factory {
             leaveDemo()
             settings.update { it.copy(whatsapp = true) }
             a.connected = true
+            linkedAt = SystemClock.elapsedRealtime()
             add(a)
         }
         ConnectionService.update(this)
+        keepConnected("first sync", FIRST_SYNC)
+        scope.launch { delay(FIRST_SYNC + 1000); ConnectionService.update(this@App) }
     }
 
     fun startDemo() {
@@ -282,4 +298,6 @@ class App : Application(), SingletonImageLoader.Factory {
             } else null
         })
     }.crossfade(true).build()
+
+    private companion object { const val FIRST_SYNC = 3 * 60_000L }
 }

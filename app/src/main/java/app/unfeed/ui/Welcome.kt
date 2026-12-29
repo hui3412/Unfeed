@@ -30,7 +30,7 @@ fun WelcomeScreen(go: Navigator) {
             Point(Icons.Outlined.Info, "Unofficial app", "Instagram and WhatsApp don't support apps like this one. They may ask you to confirm it's you, sign you out, or limit your account.")
         }
         Button({ go.web(WebPurpose.Login) }, Modifier.fillMaxWidth().height(54.dp)) { Text("Sign in with Instagram") }
-        OutlinedButton({ go.whatsApp() }, Modifier.fillMaxWidth().padding(top = 8.dp).height(54.dp)) { Text("Link WhatsApp") }
+        OutlinedButton({ go.whatsApp() }, Modifier.fillMaxWidth().padding(top = 8.dp).height(54.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary)) { Text("Link WhatsApp") }
         TextButton({ app.startDemo(); go.home() }, Modifier.fillMaxWidth().padding(vertical = 8.dp)) { Text("Look around first") }
     }
 }

@@ -58,7 +58,10 @@ class Repository(
                 event.page.conversations.forEach { store(it, notify = true) }
             }
             is ProviderEvent.NewMessage -> incoming(event.message)
-            is ProviderEvent.Edited -> change(event.messageId) { it.copy(text = event.text, edited = true) }
+            is ProviderEvent.Edited -> {
+                change(event.messageId) { it.copy(text = event.text, edited = true) }
+                dao.message(event.messageId)?.let { m -> changeConversation(m.conversationId) { it.copy(preview = preview(dao.newest(it.id), it)) } }
+            }
             is ProviderEvent.Deleted -> removeMessage(event.messageId)
             is ProviderEvent.Reacted -> change(event.messageId) { m ->
                 val others = m.reactions.filter { it.senderId != event.senderId }
@@ -96,7 +99,7 @@ class Repository(
     /** Disappearing messages, and what was made from them. */
     suspend fun forgetExpired() = dao.expired(now()).forEach { removeMessage(it.id) }
 
-    private suspend fun changeConversation(id: String, change: (Conversation) -> Conversation) = lock.withLock {
+    private suspend fun changeConversation(id: String, change: suspend (Conversation) -> Conversation) = lock.withLock {
         dao.conversation(id)?.let { dao.save(change(it)) }
         Unit
     }
@@ -114,7 +117,7 @@ class Repository(
         Unit
     }
 
-    private suspend fun incoming(remote: RemoteMessage) {
+    private suspend fun incoming(remote: RemoteMessage, again: Boolean = false) {
         val known = lock.withLock {
             val conversation = dao.conversation(remote.conversationId) ?: return@withLock null
             val isNew = dao.message(remote.id) == null
@@ -135,8 +138,9 @@ class Repository(
         if (known == null) {
             if (provider.capabilities.serverHistory) return refreshSoon(remote.conversationId, notify = true)
             // Nobody can be asked for this message again, so the conversation has to exist before it's handled.
-            store(provider.conversation(remote.conversationId), complete = true)
-            return incoming(remote)
+            if (again) return
+            store(provider.conversation(remote.conversationId).copy(id = remote.conversationId), complete = true)
+            return incoming(remote, again = true)
         }
         val (conversation, message, tell) = known
         stopTyping(conversation.id, conversation.person(message.senderId)?.displayName)

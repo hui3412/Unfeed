@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.unfeed.whatsapp.LinkState
 import app.unfeed.whatsapp.WhatsAppProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
@@ -30,6 +31,7 @@ fun WhatsAppScreen(go: Navigator) {
     val run = rememberAction()
     var phone by rememberSaveable { mutableStateOf("+") }
     var busy by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
     var provider by remember { mutableStateOf<WhatsAppProvider?>(null) }
     val state by remember(provider) { provider?.link ?: flowOf(LinkState()) }.collectAsStateWithLifecycle(LinkState())
 
@@ -38,10 +40,11 @@ fun WhatsAppScreen(go: Navigator) {
 
     fun ask() = run {
         busy = true
+        problem = null
         try {
             provider = withContext(Dispatchers.IO) { app.startLinking() }
             provider!!.requestCode(phone)
-        } finally { busy = false }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { problem = explain(e) } finally { busy = false }
     }
 
     Scaffold(topBar = { BackBar("Link WhatsApp", go::back) }) { padding ->
@@ -52,6 +55,7 @@ fun WhatsAppScreen(go: Navigator) {
                     phone, { phone = it.filter { c -> c.isDigit() || c in "+ -()" }.take(24) }, Modifier.fillMaxWidth().padding(top = 24.dp), label = { Text("Your WhatsApp number") },
                     supportingText = { Text("With the country code, like +1 514 555 0199") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 )
+                problem?.let { Problem(it) }
                 when (state.error) {
                     "" -> {}
                     "passkey" -> Problem("Your WhatsApp account asks for a passkey to link devices. Unfeed can't do that.")

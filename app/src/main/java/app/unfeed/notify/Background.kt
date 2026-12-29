@@ -40,7 +40,7 @@ class ConnectionService : Service() {
         val app = application as App
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         ServiceCompat.startForeground(this, Notifier.CONNECTION_ID, app.notifier.connection("Connected for messages"), type)
-        if (app.accounts.value.isEmpty() || app.settings.now.sync != SyncMode.INSTANT) {
+        if (!wanted(app)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -48,7 +48,7 @@ class ConnectionService : Service() {
         if (job == null) job = app.scope.launch {
             app.accounts.collectLatest { list ->
                 // Nothing to stay connected for when every account waits for the person.
-                if (list.isNotEmpty()) combine(list.map { it.repository.status }) { all -> all.all { it.state == ConnectionState.NEEDS_ATTENTION && it.error != "network" } }.first { it }.also { stopSelf() }
+                if (list.isNotEmpty()) combine(list.map { it.repository.status }) { all -> all.all { it.state == ConnectionState.NEEDS_ATTENTION && it.error != "network" } }.first { it }.also { if (!app.busyLinking) stopSelf() }
             }
         }
         return START_STICKY
@@ -60,12 +60,14 @@ class ConnectionService : Service() {
     }
 
     companion object {
+        private fun wanted(app: App) = app.busyLinking || (app.accounts.value.isNotEmpty() && !app.settings.now.demo && app.settings.now.sync == SyncMode.INSTANT)
+
         /** Follows the setting. Safe to call at any time. */
         fun update(app: App) {
             val signedIn = app.accounts.value.isNotEmpty() && !app.settings.now.demo
             val sync = app.settings.now.sync
             val intent = Intent(app, ConnectionService::class.java)
-            if (signedIn && sync == SyncMode.INSTANT) runCatching { app.startForegroundService(intent) } else app.stopService(intent)
+            if (wanted(app)) runCatching { app.startForegroundService(intent) } else app.stopService(intent)
             val work = WorkManager.getInstance(app)
             // Also with INSTANT: it restarts the connection if Android stopped the service.
             if (signedIn && sync != SyncMode.OFF) work.enqueueUniquePeriodicWork(

@@ -3,13 +3,14 @@ package app.unfeed
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import app.unfeed.data.*
+import coil3.toUri
 import app.unfeed.demo.DemoProvider
-import app.unfeed.instagram.InstagramProvider
-import app.unfeed.instagram.parseEvent
 import app.unfeed.messaging.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -38,6 +39,8 @@ class RepositoryTest {
             return SentMessage("server-$localId", 5000)
         }
         override suspend fun markRead(threadId: String, messageId: String, timestamp: Long) { read += messageId }
+        var caps = Capabilities()
+        override val capabilities get() = caps
         override suspend fun conversation(id: String) = remote ?: throw ProviderException("not_found", "")
     }
 
@@ -135,7 +138,72 @@ class RepositoryTest {
     }
 
     @Test fun `error codes from Go`() {
-        assertEquals("challenge", InstagramProvider.toProviderException("challenge: details: more").code)
-        assertEquals("unknown", InstagramProvider.toProviderException("something: else").code)
+        assertEquals("challenge", toProviderException("challenge: details: more", "Instagram").code)
+        assertEquals("unknown", toProviderException("something: else", "Instagram").code)
+    }
+
+    // Services like WhatsApp, which can't be asked for old messages.
+
+    private fun noHistory() { fake.caps = Capabilities(serverHistory = false) }
+
+    @Test fun `without server history a message in an unknown conversation isn't lost`() = runBlocking {
+        noHistory(); inbox(msg("a", 1000))
+        fake.remote = RemoteConversation("n", "n", users = listOf(alex), partial = true)
+        repeat(2) { repo.onEvent(ProviderEvent.NewMessage(RemoteMessage("x", "n", senderId = "7", timestamp = 9, text = "hi"))) }
+        val c = db.dao().conversation("n")!!
+        assertEquals("hi", c.preview); assertEquals(1, c.unread); assertFalse(c.hasOlder); assertEquals(listOf("x"), told)
+    }
+
+    @Test fun `a message that can't be stored is reported, so the service sends it again`() {
+        noHistory()
+        assertThrows(ProviderException::class.java) { runBlocking { repo.onEvent(ProviderEvent.NewMessage(RemoteMessage("x", "n", senderId = "7", timestamp = 9, text = "hi"))) } }
+    }
+
+    @Test fun `history fills gaps without undoing what this phone knows`() = runBlocking {
+        noHistory()
+        val event = """{"type":"history","conversation":{"id":"c","threadId":"c","title":"","unread":3,"lastActivity":2000,"partial":true,"users":[{"id":"7","igid":"7","username":"+1 555","name":"Alex"}],"messages":[{"id":"b","conversationId":"c","senderId":"7","timestamp":2000,"kind":"text","text":"old text"}]}}"""
+        event(event)
+        assertEquals(3, db.dao().conversation("c")!!.unread); assertTrue(told.isEmpty())
+        event("""{"type":"edit","conversationId":"c","messageId":"b","text":"new text"}""")
+        assertEquals("new text", db.dao().conversation("c")!!.preview)
+        repo.markRead("c"); repo.mute("c", true); event(event)
+        val c = db.dao().conversation("c")!!
+        assertEquals(0, c.unread); assertTrue(c.muted); assertEquals("new text", db.dao().message("b")!!.text); assertTrue(told.isEmpty())
+    }
+
+    @Test fun `disappearing messages disappear, with their transcript`() = runBlocking {
+        inbox(msg("a", 1000), msg("b", 2000).copy(expiresAt = 3000), msg("d", 1500).copy(expiresAt = Long.MAX_VALUE))
+        db.dao().save(Transcript("b", "c", "en", "secret", model = "base", createdAt = 1))
+        repo.forgetExpired()
+        assertNull(db.dao().message("b")); assertNull(db.dao().transcript("b")); assertNotNull(db.dao().message("d"))
+        assertEquals("d", db.dao().conversation("c")!!.preview)
+    }
+
+    @Test fun `new names show up in conversations`() = runBlocking {
+        inbox(msg("a", 1000)); event("""{"type":"people","people":[{"id":"7","igid":"77","name":"Alexandra"},{"id":"8","igid":"8","name":"Sam"}]}""")
+        assertEquals("Alexandra", db.dao().conversation("c")!!.people.single().name); assertEquals("alex", db.dao().conversation("c")!!.people.single().username)
+    }
+
+    @Test fun `version 1 data survives the update`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val schema = json.parseToJsonElement(java.io.File("schemas/app.unfeed.data.UnfeedDb/1.json").readText()).jsonObject.getValue("database").jsonObject
+        val file = context.getDatabasePath("instagram.db").apply { parentFile!!.mkdirs() }
+        android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).use { old ->
+            for (t in schema.getValue("entities").jsonArray) {
+                val name = t.jsonObject.text("tableName")
+                old.execSQL(t.jsonObject.text("createSql").replace("\${TABLE_NAME}", name))
+                t.jsonObject["indices"]?.jsonArray?.forEach { old.execSQL(it.jsonObject.text("createSql").replace("\${TABLE_NAME}", name)) }
+            }
+            schema.getValue("setupQueries").jsonArray.forEach { old.execSQL(it.jsonPrimitive.content) }
+            old.execSQL("INSERT INTO messages (id, conversationId, otid, senderId, timestamp, kind, text, attachments, reactions, edited, forwarded, state) VALUES ('m','c','','7',5,'text','kept','[]','[]',0,0,'SENT')")
+            old.version = 1
+        }
+        val new = UnfeedDb.open(context, "instagram")
+        try { new.dao().message("m")!!.let { assertEquals("kept", it.text); assertEquals(0L, it.expiresAt) } } finally { new.close() }
+    }
+
+    @Test fun `picture links of WhatsApp are recognised`() {
+        assertEquals("wa-avatar", "wa-avatar:15145550199@s.whatsapp.net".toUri().scheme); assertEquals("wa", "wa:3EB0AA".toUri().scheme)
+        assertEquals("wa-avatar:15145550199@s.whatsapp.net", "wa-avatar:15145550199@s.whatsapp.net".toUri().toString())
     }
 }

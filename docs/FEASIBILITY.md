@@ -1,15 +1,15 @@
 # What works and what doesn't
 
-Based on reading the source of [mautrix-meta](https://github.com/mautrix/meta) (the code behind Beeper's Instagram bridge) at commit `fcd011b4`, and on building and testing Unfeed.
+Based on reading the source of [mautrix-meta](https://github.com/mautrix/meta) (the code behind Beeper's Instagram bridge) at commit `fcd011b4`, and on building and testing Unfeed. WhatsApp uses [whatsmeow](https://github.com/tulir/whatsmeow), by the same author.
 
-**Nothing here has been tried with a real Instagram account yet.** "In the bridge" means the bridge's own code does it and Unfeed calls that code. The first sign-in on a real phone is the real test.
+**Nothing here has been tried with a real Instagram or WhatsApp account yet.** "In the bridge" means the bridge's own code does it and Unfeed calls that code. The first sign-in on a real phone is the real test.
 
 - **In the bridge**: supported by mautrix-meta, connected in Unfeed
 - **Unfeed**: works on the phone, doesn't depend on Instagram
 - **Web page**: not available in the bridge, so Unfeed opens that one page of instagram.com and blocks the way to the feed
 - **No**: not in Unfeed
 
-## Messages
+## Instagram messages
 
 | Feature | Status | Notes |
 |---|---|---|
@@ -39,9 +39,29 @@ Based on reading the source of [mautrix-meta](https://github.com/mautrix/meta) (
 | Posting a Story | No | Not in the bridge. Use Instagram |
 | Home feed, Explore, Reels tab, suggestions, ads | Left out on purpose | |
 
+## WhatsApp
+
+Unfeed joins as one of the up to four linked devices, like WhatsApp on a computer. WhatsApp stays on your main phone and has to be opened there at least every 14 days, or WhatsApp unlinks the others.
+
+| Feature | Status | Notes |
+|---|---|---|
+| Linking | In the library | With a code you enter in WhatsApp. Accounts that must confirm with a passkey can't be linked |
+| Chats and groups, text, photos, videos, voice, documents | In the library | End-to-end encrypted, as in WhatsApp. Sending is limited to photos, videos and voice |
+| Replies, reactions, edit, delete for everyone | In the library | |
+| Read receipts, typing | In the library | Can be turned off. Typing also shows you as online while Unfeed is open |
+| Disappearing messages | In the library | Unfeed deletes them on time, with their transcript |
+| Older messages | Limited | Only what your phone sends right after linking. WhatsApp decides how much |
+| Transcribing voice messages | Unfeed | Same as for Instagram |
+| Finding people | In the library | By contact name or full phone number |
+| Polls, events, contacts, places | Limited | Shown as text. You can't vote |
+| View-once photos | No | Only shows that there is one. Open it in WhatsApp |
+| Status updates, channels | Left out on purpose | |
+| Calls, creating groups, changing members | No | Use WhatsApp |
+| Archived chats | Limited | Shown with the others |
+
 ## Notifications
 
-Instagram's push service only delivers to Instagram's own app. The alternatives:
+The push services of Instagram and WhatsApp only deliver to their own apps. The alternatives:
 
 | Mode | How |
 |---|---|
@@ -65,17 +85,20 @@ How reliable "At once" is over days depends on the phone brand and is **not test
 
 | Test | Result |
 |---|---|
-| Engine: reading messages, links, live changes, session, log cleaning (Go tests, made-up data) | Passed |
-| Storage: order, unread counts, sending, retries, deletes (11 tests) | Passed |
+| Instagram engine: reading messages, links, live changes, session, log cleaning (Go tests, made-up data) | Passed |
+| WhatsApp engine: message types, order, edits and deletes only by their sender, disappearing messages, first sync, log cleaning (Go tests, made-up data) | Passed |
+| Storage: order, unread counts, sending, retries, deletes, disappearing messages, update from version 1 (18 tests) | Passed |
 | Web page limits (4 tests) | Passed |
 | Cutting audio, key sentences (5 tests) | Passed |
 | Every screen with demo data, dark and light (simulated Android) | Passed |
 | Transcription code with the real models: one English recording, one French computer voice | Correct with all three smaller models, except one word with "Balanced". Speed on a phone not measured |
-| Update page in Chromium: version 1 to 2 | Rebuilt file identical, 2.6 MB downloaded instead of 23.5 MB |
-@EMU@
-| Real Instagram account | **Not tested** |
+| Update page in Chromium: version 1 to 2 | Rebuilt file identical, 11.2 MB downloaded for a 30.7 MB app, because the whole engine changed for WhatsApp. A small change took 2.6 MB |
+| Release app on an emulated Android 11 phone: demo, settings, update from version 1 to 2 with its data | Works |
+| WhatsApp engine in the release app there | Starts and says it can't connect, since WhatsApp is blocked in the test environment. Linking itself is **not tested** |
+| Transcription in the app there | Reads the recording, loads the model and calculates, but was stopped after 25 minutes because the emulator is too slow. **No result seen inside the app yet** |
+| Real Instagram or WhatsApp account | **Not tested** |
 | Real phone, battery, background | **Not tested** |
 
 ## Left for later versions
 
-More messaging services, encrypted backup, a Matrix server, a written summary by a local language model.
+Other messaging services, encrypted backup, a Matrix server, a written summary by a local language model.

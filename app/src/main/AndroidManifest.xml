@@ -41,6 +41,7 @@
                 android:value="Keeps the messaging connection open, because Instagram's push service is not available to other apps" />
         </service>
         <receiver android:name=".notify.NotificationActions" android:exported="false" />
+        <receiver android:name=".update.InstallAnswer" android:exported="false" />
         <receiver android:name=".notify.BootReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

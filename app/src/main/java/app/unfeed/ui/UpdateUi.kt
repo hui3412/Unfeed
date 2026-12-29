@@ -1,8 +1,5 @@
 package app.unfeed.ui
 
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -10,12 +7,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.unfeed.BuildConfig
+import app.unfeed.update.Installer
 import app.unfeed.update.UpdateState
-import java.io.File
-import java.io.IOException
 
 /** Settings > Update. Opening it looks for a new version; nothing is downloaded without a tap. */
 @Composable
@@ -25,6 +20,7 @@ fun UpdatePage() {
     val context = LocalContext.current
     val browser = LocalUriHandler.current
     val run = rememberAction()
+    var installing by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (updater.state.value !is UpdateState.Downloading) updater.check() }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp)) {
@@ -48,19 +44,11 @@ fun UpdatePage() {
         val wide = Modifier.fillMaxWidth().height(54.dp)
         when (val s = state) {
             is UpdateState.Available -> Button(updater::download, wide) { Text("Download") }
-            is UpdateState.Ready -> Button({ run { install(context, s.apk) } }, wide) { Text("Install") }
+            is UpdateState.Ready -> Button({ run { installing = true; try { Installer(context).install(s.apk) } finally { installing = false } } }, wide, enabled = !installing) { Text(if (installing) "One moment…" else "Install") }
             is UpdateState.Downloading -> OutlinedButton(updater::cancel, wide) { Text("Cancel") }
             UpdateState.Newest, is UpdateState.Failed -> OutlinedButton(updater::check, wide) { Text(if (s is UpdateState.Failed) "Try again" else "Check again") }
             else -> {}
         }
         TextButton({ runCatching { browser.openUri(UPDATE_PAGE) } }, Modifier.padding(top = 8.dp)) { Text("Open the update page in a browser") }
     }
-}
-
-private fun install(context: Context, apk: File) {
-    if (!apk.exists()) throw IOException("The file is gone. Check for updates again.")
-    val uri = FileProvider.getUriForFile(context, context.packageName + ".files", apk)
-    try {
-        context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-    } catch (_: ActivityNotFoundException) { throw IOException("This phone doesn't allow installing apps from files.") }
 }

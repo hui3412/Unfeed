@@ -94,6 +94,7 @@ How reliable "At once" is over days depends on the phone brand and is **not test
 | Transcription code with the real models: one English recording, one French computer voice | Correct with all three smaller models, except one word with "Balanced". Speed on a phone not measured |
 | Update page in Chromium: version 1 to 2 | Rebuilt file identical, 11.2 MB downloaded for a 30.7 MB app, because the whole engine changed for WhatsApp. A small change took 2.6 MB |
 | Release app on an emulated Android 11 phone: demo, settings, update from version 1 to 2 with its data | Works |
+| Updating from inside the app there: download, cancel, install, data kept | Works. The switch that allows installs from Unfeed was set by command, since that Android has no settings app |
 | WhatsApp engine in the release app there | Starts and says it can't connect, since WhatsApp is blocked in the test environment. Linking itself is **not tested** |
 | Transcription in the app there | Reads the recording, loads the model and calculates, but was stopped after 25 minutes because the emulator is too slow. **No result seen inside the app yet** |
 | Real Instagram or WhatsApp account | **Not tested** |

@@ -140,6 +140,9 @@ class Updater(private val page: String, private val http: OkHttpClient, private 
         stateFlow.value = UpdateState.Ready(u.versionCode, apk)
     }
 
+    /** Android refused to install the file. */
+    fun failed(reason: String) { stateFlow.value = UpdateState.Failed(reason) }
+
     @Synchronized fun cancel() { job?.cancel() }
 
     /** Finished updates aren't needed any more once they are installed. */

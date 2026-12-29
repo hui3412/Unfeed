@@ -19,12 +19,12 @@ data class SpeechModel(val id: String, val title: String, val about: String, val
 
     companion object {
         // The files are pinned to one revision and checked, so a changed file is never loaded.
-        const val REVISION = "@REVISION@"
+        const val REVISION = "5359861c739e955e79d9a303bcbc70fb988958b1"
         val all = listOf(
-            SpeechModel("tiny", "Fastest", "Good for clear, short messages", "ggml-tiny-q5_1.bin", 0, "@TINY@"),
-            SpeechModel("base", "Balanced", "A good start for most phones", "ggml-base-q5_1.bin", 0, "@BASE@"),
-            SpeechModel("small", "Accurate", "Better with accents and noise, slower", "ggml-small-q5_1.bin", 0, "@SMALL@"),
-            SpeechModel("turbo", "Most accurate", "For powerful phones with 8 GB of memory", "ggml-large-v3-turbo-q5_0.bin", 0, "@TURBO@"),
+            SpeechModel("tiny", "Fastest", "Good for clear, short messages", "ggml-tiny-q5_1.bin", 32152673, "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7"),
+            SpeechModel("base", "Balanced", "A good start for most phones", "ggml-base-q5_1.bin", 59707625, "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"),
+            SpeechModel("small", "Accurate", "Better with accents and noise, slower", "ggml-small-q5_1.bin", 190085487, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"),
+            SpeechModel("turbo", "Most accurate", "For powerful phones with 8 GB of memory", "ggml-large-v3-turbo-q5_0.bin", 574041195, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"),
         )
         fun byId(id: String) = all.firstOrNull { it.id == id } ?: all[1]
     }

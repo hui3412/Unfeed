@@ -10,7 +10,7 @@ Needs Android 10 or newer and a 64-bit ARM phone, which is nearly every phone so
 4. Tap **Install**. Play Protect may say it doesn't know the app, since it isn't in the Play Store.
 5. Keep the downloaded file. The next update is built from it.
 
-You can look around with **Try the demo** before signing in.
+You can look around with **Look around first** before signing in.
 
 ## Update
 

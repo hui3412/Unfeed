@@ -88,6 +88,7 @@ fun ChatScreen(account: Account, id: String, go: Navigator) {
     var selected by remember { mutableStateOf<Message?>(null) }
     var loadingOlder by remember { mutableStateOf(false) }
     val currentMessages by rememberUpdatedState(messages)
+    val currentChat by rememberUpdatedState(chat)
 
     LifecycleResumeEffect(account, id) {
         repository.openConversation = id
@@ -104,10 +105,11 @@ fun ChatScreen(account: Account, id: String, go: Navigator) {
         if (last != null && (last.senderId == me?.id || list.firstVisibleItemIndex <= 2)) list.scrollToItem(0)
     }
     LaunchedEffect(list, account, id) {
-        snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.distinctUntilChanged()
-            .filter { it >= currentMessages.size - 10 && currentMessages.isNotEmpty() }.collect {
-                if (currentMessages.size >= limit) limit += PAGE
-                else if (!loadingOlder) run { loadingOlder = true; try { repository.loadOlder(id); limit += PAGE } finally { delay(400); loadingOlder = false } }
+        // The spinner isn't counted, or showing it would start the next load.
+        snapshotFlow { minOf(list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0, currentMessages.size - 1) to currentMessages.size }
+            .filter { (last, size) -> size > 0 && last >= size - 10 }.distinctUntilChanged().collect { (_, size) ->
+                if (size >= limit) limit += PAGE
+                else if (!loadingOlder && currentChat?.hasOlder == true) run { loadingOlder = true; try { repository.loadOlder(id); limit += PAGE } finally { loadingOlder = false } }
             }
     }
 

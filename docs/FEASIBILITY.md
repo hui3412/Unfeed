@@ -58,7 +58,7 @@ How reliable "At once" is over days depends on the phone brand and is **not test
 | Transcribe on the phone | Unfeed | Whisper, no upload |
 | English, French, both in one message, about 100 languages | Unfeed | Language is found separately for each stretch of up to 24 seconds |
 | Automatic, copy, search | Unfeed | |
-| Translation | Unfeed | Only **into English**. Whisper has no other direction |
+| Translation | Unfeed | Only **into English**. Whisper has no other direction. It can get details wrong: in a test, 18:00 became "8 p.m." |
 | Summary | Unfeed | Picks the key sentences. It doesn't write new text |
 
 ## What has been tested
@@ -70,7 +70,9 @@ How reliable "At once" is over days depends on the phone brand and is **not test
 | Web page limits (4 tests) | Passed |
 | Cutting audio, key sentences (5 tests) | Passed |
 | Every screen with demo data, dark and light (simulated Android) | Passed |
-@MORE@
+| Transcription code with the real models: one English recording, one French computer voice | Correct with all three smaller models, except one word with "Balanced". Speed on a phone not measured |
+| Update page in Chromium: version 1 to 2 | Rebuilt file identical, 2.6 MB downloaded instead of 23.5 MB |
+@EMU@
 | Real Instagram account | **Not tested** |
 | Real phone, battery, background | **Not tested** |
 

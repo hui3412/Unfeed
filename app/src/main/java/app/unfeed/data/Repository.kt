@@ -156,7 +156,7 @@ class Repository(
                 if (isNew && old != null && m.senderId != myId && m.kind != "system" && m.timestamp > maxOf(read, old.lastActivity)) fresh += message
             }
             // Until the whole gap is known, scrolling up continues from where the server's page ended.
-            val gap = old == null || old.cursor.isEmpty() || (remote.messages.isNotEmpty() && fresh.size == remote.messages.size)
+            val gap = old == null || (old.cursor.isEmpty() && old.hasOlder) || (remote.messages.isNotEmpty() && fresh.size == remote.messages.size)
             val base = Conversation(
                 remote.id, provider.service, remote.threadId.ifEmpty { old?.threadId.orEmpty() }, remote.group, remote.title, remote.image,
                 remote.users, maxOf(remote.lastActivity, old?.lastActivity ?: 0), if (openConversation == remote.id) 0 else remote.unread,

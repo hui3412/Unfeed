@@ -6,7 +6,7 @@ Needs Linux, JDK 21, Go 1.27, and the Android SDK in `ANDROID_HOME` with `platfo
 git clone --recurse-submodules https://github.com/hui3412/Unfeed.git && cd Unfeed
 (cd core && go test ./igcore)
 core/build-android.sh                  # app/libs/igcore.aar, about a minute
-./gradlew :app:testReleaseUnitTest     # tests and screenshots in app/build/screens
+./gradlew :app:testDebugUnitTest       # tests and screenshots in app/build/screens
 
 export UNFEED_KEYSTORE=/path/unfeed.p12 UNFEED_KEYSTORE_PASS_FILE=/path/signing.pass
 tools/build.sh 2                       # build/Unfeed-2.apk

@@ -92,17 +92,16 @@ sealed interface TranscriptionState {
 }
 
 /** Runs transcriptions one after another and stores the results. */
-class Transcriber(private val dao: () -> UnfeedDao, private val engine: SpeechEngine, private val settings: Settings, private val scope: CoroutineScope) {
+class Transcriber(private val engine: SpeechEngine, private val settings: Settings, private val scope: CoroutineScope) {
     private val stateFlow = MutableStateFlow<Map<String, TranscriptionState>>(emptyMap())
     val state: StateFlow<Map<String, TranscriptionState>> = stateFlow
     private val jobs = mutableMapOf<String, Job>()
     val ready get() = engine.ready
 
     /** [audio] is only called when it's this one's turn, so it can download the file first. */
-    @Synchronized fun start(id: String, conversationId: String, toEnglish: Boolean = false, audio: suspend () -> File) {
+    @Synchronized fun start(store: UnfeedDao, id: String, conversationId: String, toEnglish: Boolean = false, audio: suspend () -> File) {
         if (jobs[id]?.isActive == true) return
         stateFlow.update { it + (id to TranscriptionState.Waiting) }
-        val store = dao()
         jobs[id] = scope.launch {
             try {
                 val r = engine.transcribe(audio(), settings.now.languages, toEnglish) { p -> stateFlow.update { it + (id to TranscriptionState.Working(p)) } }

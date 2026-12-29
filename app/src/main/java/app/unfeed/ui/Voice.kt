@@ -24,6 +24,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import app.unfeed.Account
 import app.unfeed.data.Message
 import app.unfeed.data.Repository
 import app.unfeed.messaging.VoiceInfo
@@ -73,7 +74,7 @@ fun rememberVoicePlayer(): VoicePlayer {
 }
 
 @Composable
-fun VoiceBubble(message: Message, player: VoicePlayer, tint: Color) {
+fun VoiceBubble(account: Account, message: Message, player: VoicePlayer, tint: Color) {
     val voice = message.voice ?: return
     val app = app
     val run = rememberAction()
@@ -81,7 +82,7 @@ fun VoiceBubble(message: Message, player: VoicePlayer, tint: Color) {
     val active = player.current == message.id
     val duration = max(voice.durationMs, 1)
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.widthIn(min = 220.dp)) {
-        IconButton({ run { loading = true; try { player.toggle(message.id, app.voiceFile(message)) } finally { loading = false } } }) {
+        IconButton({ run { loading = true; try { player.toggle(message.id, app.voiceFile(account, message)) } finally { loading = false } } }) {
             if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = tint)
             else Icon(if (active && player.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (active && player.playing) "Pause" else "Play voice message", Modifier.size(30.dp), tint = tint)
         }
@@ -110,8 +111,9 @@ fun Waveform(values: List<Float>, progress: Float, color: Color, modifier: Modif
     }
 }
 
-/** Records in the format Instagram uses for voice messages (AAC in MP4). */
-class VoiceRecorder(private val context: Context, private val folder: File) {
+/** Records in the format the service uses for voice messages: AAC in MP4 for Instagram, Opus in Ogg for WhatsApp. */
+class VoiceRecorder(private val context: Context, private val folder: File, private val opus: Boolean) {
+    val mime = if (opus) "audio/ogg" else "audio/mp4"
     private var recorder: MediaRecorder? = null
     private var file: File? = null
     private var started = 0L
@@ -120,14 +122,15 @@ class VoiceRecorder(private val context: Context, private val folder: File) {
 
     fun start() {
         folder.mkdirs()
-        val target = File(folder, "voice-${System.currentTimeMillis()}.m4a")
+        val target = File(folder, "voice-${System.currentTimeMillis()}.${if (opus) "ogg" else "m4a"}")
         @Suppress("DEPRECATION") val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()
         try {
             r.setAudioSource(MediaRecorder.AudioSource.MIC)
-            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            r.setAudioSamplingRate(44_100)
-            r.setAudioEncodingBitRate(64_000)
+            r.setOutputFormat(if (opus) MediaRecorder.OutputFormat.OGG else MediaRecorder.OutputFormat.MPEG_4)
+            r.setAudioEncoder(if (opus) MediaRecorder.AudioEncoder.OPUS else MediaRecorder.AudioEncoder.AAC)
+            r.setAudioChannels(1)
+            r.setAudioSamplingRate(if (opus) 48_000 else 44_100)
+            r.setAudioEncodingBitRate(if (opus) 32_000 else 64_000)
             r.setOutputFile(target)
             r.prepare()
             r.start()

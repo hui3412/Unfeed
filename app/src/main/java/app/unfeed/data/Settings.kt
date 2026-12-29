@@ -22,6 +22,8 @@ data class Prefs(
     val languages: String = "en,fr",
     val cacheLimitMb: Int = 500,
     val demo: Boolean = false,
+    /** WhatsApp is linked. Its keys are in its own database. */
+    val whatsapp: Boolean = false,
 )
 
 class Settings(context: Context) {
@@ -38,7 +40,7 @@ class Settings(context: Context) {
             enum("theme", d.theme), store.getBoolean("dynamicColor", d.dynamicColor), enum("sync", d.sync),
             store.getBoolean("hideNotificationText", d.hideNotificationText), store.getBoolean("sendReadReceipts", d.sendReadReceipts),
             store.getBoolean("sendTyping", d.sendTyping), store.getString("model", d.model)!!, store.getBoolean("autoTranscribe", d.autoTranscribe),
-            store.getString("languages", d.languages)!!, store.getInt("cacheLimitMb", d.cacheLimitMb), store.getBoolean("demo", d.demo),
+            store.getString("languages", d.languages)!!, store.getInt("cacheLimitMb", d.cacheLimitMb), store.getBoolean("demo", d.demo), store.getBoolean("whatsapp", d.whatsapp),
         )
     }
 
@@ -48,18 +50,21 @@ class Settings(context: Context) {
             putString("theme", p.theme.name); putBoolean("dynamicColor", p.dynamicColor); putString("sync", p.sync.name)
             putBoolean("hideNotificationText", p.hideNotificationText); putBoolean("sendReadReceipts", p.sendReadReceipts)
             putBoolean("sendTyping", p.sendTyping); putString("model", p.model); putBoolean("autoTranscribe", p.autoTranscribe)
-            putString("languages", p.languages); putInt("cacheLimitMb", p.cacheLimitMb); putBoolean("demo", p.demo)
+            putString("languages", p.languages); putInt("cacheLimitMb", p.cacheLimitMb); putBoolean("demo", p.demo); putBoolean("whatsapp", p.whatsapp)
         }
         state.value = p
     }
 
     /** Small values that aren't preferences: who is signed in and where the inbox list stopped. */
-    var me: String
-        get() = store.getString("me", "")!!
-        set(v) = store.edit { putString("me", v) }
-    var inboxCursor: String
-        get() = store.getString("inboxCursor", "")!!
-        set(v) = store.edit { putString("inboxCursor", v) }
+    inner class AccountState(service: String) {
+        private val prefix = if (service == "whatsapp") "whatsapp." else ""
+        var me: String
+            get() = store.getString(prefix + "me", "")!!
+            set(v) = store.edit { putString(prefix + "me", v) }
+        var inboxCursor: String
+            get() = store.getString(prefix + "inboxCursor", "")!!
+            set(v) = store.edit { putString(prefix + "inboxCursor", v) }
 
-    fun clearAccount() = store.edit { remove("me"); remove("inboxCursor") }
+        fun clear() = store.edit { remove(prefix + "me"); remove(prefix + "inboxCursor") }
+    }
 }

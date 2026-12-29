@@ -23,13 +23,14 @@ fun WelcomeScreen(go: Navigator) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
             Spacer(Modifier.height(40.dp))
             Text("Your friends,\nwithout the feed", style = MaterialTheme.typography.headlineLarge)
-            Text("Instagram messages in a quiet app of their own.", Modifier.padding(top = 8.dp, bottom = 32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Instagram and WhatsApp messages in a quiet app of their own.", Modifier.padding(top = 8.dp, bottom = 32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Point(Icons.Outlined.VisibilityOff, "Nothing to scroll", "No Reels feed, no Explore, no suggestions. A Reel a friend sends you plays on its own.")
             Point(Icons.Outlined.RecordVoiceOver, "Read voice messages", "Your phone turns them into text. The recording never leaves it.")
-            Point(Icons.Outlined.PhoneAndroid, "Straight to Instagram", "There is no Unfeed server. Your messages are stored on this phone only.")
-            Point(Icons.Outlined.Info, "Unofficial app", "Instagram doesn't support apps like this one. It may ask you to confirm it's you, sign you out, or limit your account.")
+            Point(Icons.Outlined.PhoneAndroid, "No one in between", "There is no Unfeed server. Your messages are stored on this phone only.")
+            Point(Icons.Outlined.Info, "Unofficial app", "Instagram and WhatsApp don't support apps like this one. They may ask you to confirm it's you, sign you out, or limit your account.")
         }
         Button({ go.web(WebPurpose.Login) }, Modifier.fillMaxWidth().height(54.dp)) { Text("Sign in with Instagram") }
+        OutlinedButton({ go.whatsApp() }, Modifier.fillMaxWidth().padding(top = 8.dp).height(54.dp)) { Text("Link WhatsApp") }
         TextButton({ app.startDemo(); go.home() }, Modifier.fillMaxWidth().padding(vertical = 8.dp)) { Text("Look around first") }
     }
 }

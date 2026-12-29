@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.unfeed.Account
 import app.unfeed.BuildConfig
 import app.unfeed.data.Prefs
 import app.unfeed.data.SyncMode
@@ -95,7 +96,8 @@ private fun Choice(title: String, text: String, on: Boolean, enabled: Boolean = 
 @Composable
 private fun Main(prefs: Prefs, set: Change, go: Navigator) {
     val app = app
-    var leaving by remember { mutableStateOf(false) }
+    val accounts by app.accounts.collectAsStateWithLifecycle()
+    var leaving by remember { mutableStateOf<Account?>(null) }
     var busy by remember { mutableStateOf(false) }
     Heading("Appearance")
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp)) {
@@ -112,13 +114,23 @@ private fun Main(prefs: Prefs, set: Change, go: Navigator) {
     Heading("App")
     Item("Connection log", "Helps to find out why something doesn't work", { go.settings("log") })
     Item("About", "Version ${BuildConfig.VERSION_CODE}", { go.settings("about") })
-    Item(if (prefs.demo) "Leave the demo" else "Sign out", if (prefs.demo) "" else "Also deletes messages and transcripts from this phone", { leaving = true })
-    if (leaving) AlertDialog(
-        { if (!busy) leaving = false }, title = { Text(if (prefs.demo) "Leave the demo?" else "Sign out?") },
-        text = { Text(if (prefs.demo) "The made-up chats are deleted." else "Messages and transcripts are deleted from this phone. Your messages stay on Instagram, but transcripts can't be brought back.") },
-        confirmButton = { TextButton({ busy = true; app.scope.launch { app.signOut(); withContext(Dispatchers.Main) { go.welcome() } } }, enabled = !busy) { Text(if (busy) "One moment…" else if (prefs.demo) "Leave" else "Sign out") } },
-        dismissButton = { TextButton({ leaving = false }, enabled = !busy) { Text("Cancel") } },
-    )
+    Heading("Accounts")
+    accounts.forEach { a ->
+        val me by a.repository.me.collectAsStateWithLifecycle()
+        if (a.service == "demo") Item("Leave the demo", "", { leaving = a })
+        else Item(a.provider.name, me?.let { if (it.username.isEmpty()) it.displayName else handle(it) }.orEmpty(), end = { TextButton({ leaving = a }) { Text(if (a.service == "whatsapp") "Unlink" else "Sign out") } })
+    }
+    AddAccounts(accounts, go)
+    leaving?.let { a ->
+        val demo = a.service == "demo"
+        val word = when (a.service) { "demo" -> "Leave"; "whatsapp" -> "Unlink"; else -> "Sign out" }
+        AlertDialog(
+            { if (!busy) leaving = null }, title = { Text(when (a.service) { "demo" -> "Leave the demo?"; "whatsapp" -> "Unlink WhatsApp?"; else -> "Sign out of Instagram?" }) },
+            text = { Text(if (demo) "The made-up chats are deleted." else "Its messages and transcripts are deleted from Unfeed. Your messages stay in ${a.provider.name}, but transcripts can't be brought back.") },
+            confirmButton = { TextButton({ busy = true; app.scope.launch { app.signOut(a); withContext(Dispatchers.Main) { busy = false; leaving = null; if (app.accounts.value.isEmpty()) go.welcome() } } }, enabled = !busy) { Text(if (busy) "One moment…" else word) } },
+            dismissButton = { TextButton({ leaving = null }, enabled = !busy) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable
@@ -163,17 +175,18 @@ private fun Notifications(prefs: Prefs, set: Change) {
 
 @Composable
 private fun Privacy(prefs: Prefs, set: Change) {
+    val app = app
     Heading("What others see")
-    Toggle("Send read receipts", "When off, others don't see that you read a message, and Instagram keeps showing it as unread.", prefs.sendReadReceipts) { v -> set { it.copy(sendReadReceipts = v) } }
-    Toggle("Show when I'm typing", "", prefs.sendTyping) { v -> set { it.copy(sendTyping = v) } }
+    Toggle("Send read receipts", "When off, others don't see that you read a message, and your other devices keep showing it as unread.", prefs.sendReadReceipts) { v -> set { it.copy(sendReadReceipts = v) } }
+    Toggle("Show when I'm typing", "On WhatsApp this also shows that you're online, and lets you see others typing.", prefs.sendTyping) { v -> set { it.copy(sendTyping = v) }; app.accounts.value.forEach(app::tellOnline) }
     Heading("Stored on this phone")
-    Info("Messages, transcripts and downloaded media, in storage other apps can't read. Your Instagram session is also encrypted with a key held by Android. Pages from Instagram keep their own cookies. None of this goes into Android's backup.")
-    Heading("Sent to Instagram")
-    Info("What you write, record, search and open, and read receipts and typing unless you turn them off. Instagram can also see your internet address, as in its own app. Unfeed doesn't report which Stories you watched.")
+    Info("Messages, transcripts and downloaded media, in storage other apps can't read. Your Instagram session is also encrypted with a key held by Android. WhatsApp's keys are kept in a database in the same private storage. Pages from Instagram keep their own cookies. None of this goes into Android's backup.")
+    Heading("Sent to Instagram and WhatsApp")
+    Info("What you write, record, search and open, and read receipts and typing unless you turn them off. They can also see your internet address, as in their own apps. WhatsApp messages stay end-to-end encrypted. Unfeed doesn't report which Stories you watched.")
     Heading("Sent to others")
     Info("Hugging Face sees your internet address when you download a speech model. Nothing else is sent to anyone: Unfeed has no server, ads or statistics.")
     Heading("Good to know")
-    Info("Unfeed is unofficial. Instagram may interrupt the connection, ask you to confirm it's you, or limit your account.")
+    Info("Unfeed is unofficial. Instagram or WhatsApp may interrupt the connection, ask you to confirm it's you, or limit your account.")
 }
 
 @Composable
@@ -190,8 +203,8 @@ private fun Storage(prefs: Prefs, set: Change) {
     Heading("Keep at most")
     for (mb in listOf(200, 500, 1000, 2000)) Choice(if (mb < 1000) "$mb MB of media" else "${mb / 1000} GB of media", "", prefs.cacheLimitMb == mb) { set { it.copy(cacheLimitMb = mb) }; run { withContext(Dispatchers.IO) { app.media.trim() }; version++ } }
     if (confirm) AlertDialog(
-        { confirm = false }, title = { Text("Delete all transcripts?") }, text = { Text("You can transcribe a message again as long as Instagram still has it.") },
-        confirmButton = { TextButton({ confirm = false; run { app.account?.repository?.dao?.deleteAllTranscripts() } }) { Text("Delete") } },
+        { confirm = false }, title = { Text("Delete all transcripts?") }, text = { Text("You can transcribe a message again as long as its recording is still available.") },
+        confirmButton = { TextButton({ confirm = false; run { app.accounts.value.forEach { it.repository.dao.deleteAllTranscripts() } } }) { Text("Delete") } },
         dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
     )
 }
@@ -201,8 +214,8 @@ private fun Log() {
     val app = app
     val run = rememberAction()
     val clipboard = LocalClipboard.current
-    val log = remember { "Unfeed ${BuildConfig.VERSION_CODE}, Android ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MODEL}\n" + (app.account?.provider?.diagnostics() ?: "Not signed in") }
-    Info("Passwords, cookies, links and message text are left out. The log only exists while the app is running.")
+    val log = remember { "Unfeed ${BuildConfig.VERSION_CODE}, Android ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MODEL}\n" + app.accounts.value.joinToString("\n\n") { it.provider.name + "\n" + it.provider.diagnostics() }.ifEmpty { "Not signed in" } }
+    Info("Passwords, phone numbers, cookies, links and message text are left out. The log only exists while the app is running.")
     Button({ run { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Unfeed log", log))) } }, Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) { Text("Copy") }
     SelectionContainer { Text(log, Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
 }
@@ -213,6 +226,6 @@ private fun About() {
     Item("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
     Item("Check for updates", "Opens the update page. Only the changed parts are downloaded.", { runCatching { open.openUri(UPDATE_PAGE) } })
     Heading("Made with")
-    Info("mautrix-meta by Tulir Asokan (AGPL-3.0), which knows how to talk to Instagram.\nwhisper.cpp by Georgi Gerganov and the Whisper models by OpenAI (MIT).\nAndroid Jetpack, Kotlin, Coil and OkHttp (Apache-2.0).")
-    Info("Unfeed itself is AGPL-3.0: anyone who gets the app may also have its source code. It isn't connected to Instagram or Meta.")
+    Info("mautrix-meta by Tulir Asokan (AGPL-3.0), which knows how to talk to Instagram.\nwhatsmeow by Tulir Asokan (MPL-2.0), which does the same for WhatsApp.\nwhisper.cpp by Georgi Gerganov and the Whisper models by OpenAI (MIT).\nAndroid Jetpack, Kotlin, Coil and OkHttp (Apache-2.0).")
+    Info("Unfeed itself is AGPL-3.0: anyone who gets the app may also have its source code. It isn't connected to Instagram, WhatsApp or Meta.")
 }

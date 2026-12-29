@@ -4,7 +4,7 @@ import java.io.File
 
 enum class ConnectionState { OFFLINE, CONNECTING, CONNECTED, RECONNECTING, NEEDS_ATTENTION }
 
-/** [error] is one of the codes in core/igcore/client.go; [url] is the service's own page that solves it. */
+/** [error] is one of the codes in core/; [url] is the service's own page that solves it. */
 data class ConnectionStatus(val state: ConnectionState, val error: String = "", val detail: String = "", val url: String = "")
 
 sealed interface ProviderEvent {
@@ -23,10 +23,14 @@ sealed interface ProviderEvent {
     ) : ProviderEvent
     data class ConversationGone(val conversationId: String) : ProviderEvent
     data class Refresh(val conversationId: String) : ProviderEvent
+    /** Older messages the service sends on its own, which are nothing new. */
+    data class History(val conversation: RemoteConversation) : ProviderEvent
+    /** Names changed. */
+    data class People(val people: List<Person>) : ProviderEvent
 }
 
-/** [code] says what went wrong: network, rate_limited, not_found, logged_out, challenge, file... */
-class ProviderException(val code: String, message: String) : Exception(message)
+/** [code] says what went wrong: network, rate_limited, not_found, logged_out, challenge, file... [service] is the name people know. */
+class ProviderException(val code: String, message: String, val service: String = "Instagram") : Exception(message)
 
 /**
  * One connected account of one messaging service. See docs/ADDING_A_PROVIDER.md.
@@ -38,12 +42,16 @@ interface MessagingProvider {
     fun interface Listener { suspend fun onEvent(event: ProviderEvent) }
 
     val service: String
+    /** The name people know. */
+    val name: String
     val capabilities: Capabilities
 
     fun connect()
     fun disconnect()
     /** Try again now, for example when the phone is back online. */
     fun poke()
+    /** Whether the app is open. Some services show this to others, and only then tell who is typing. */
+    fun setOnline(online: Boolean) {}
 
     fun newMessageId(): String
     suspend fun conversations(cursor: String, requests: Boolean): ConversationPage
@@ -63,6 +71,8 @@ interface MessagingProvider {
     /** Throws not_found when there is no conversation with this person yet. */
     suspend fun conversationWith(person: Person): RemoteConversation
     suspend fun logout()
+    /** Downloads a file whose link isn't https, because only the service's library can open it. */
+    suspend fun download(link: String, target: File): Unit = throw ProviderException("not_found", "There is no file to download", name)
     fun diagnostics(): String
 
     /** Service-specific extras stay out of this interface. */
@@ -71,7 +81,16 @@ interface MessagingProvider {
 }
 
 data class VoiceInfo(val durationMs: Int, val waveform: List<Float>)
-data class Capabilities(val edit: Boolean = true, val unsend: Boolean = true, val reactions: Boolean = true, val voice: Boolean = true)
+data class Capabilities(
+    /** The service has a separate place for messages from strangers. */
+    val requests: Boolean = true,
+    /** The service can be asked for a conversation's messages. If not, they only ever arrive as events. */
+    val serverHistory: Boolean = true,
+    /** Records voice messages as Opus instead of AAC. */
+    val opusVoice: Boolean = false,
+    /** Photos have to be JPEG. */
+    val onlyJpeg: Boolean = false,
+)
 
 interface StoriesModule { suspend fun story(profileId: String): Post }
 interface PostsModule {

@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
     /** A conversation opened from a notification. */
-    private val requested = MutableStateFlow<String?>(null)
+    private val requested = MutableStateFlow<Pair<String, String>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun read(intent: Intent) {
-        intent.data?.schemeSpecificPart?.takeIf { it.startsWith("conversation/") }?.substringAfter('/')?.takeIf { it.isNotEmpty() }?.let { requested.value = it }
+        val parts = intent.data?.schemeSpecificPart?.split('/', limit = 3) ?: return
+        if (parts.size == 3 && parts[0] == "conversation" && parts[2].isNotEmpty()) requested.value = parts[1] to parts[2]
     }
 }

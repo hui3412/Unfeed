@@ -6,16 +6,10 @@ import app.unfeed.messaging.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.io.File
@@ -27,10 +21,11 @@ class InstagramProvider(
     private val listener: MessagingProvider.Listener,
 ) : MessagingProvider {
     override val service = "instagram"
+    override val name = NAME
     override val capabilities = Capabilities()
 
     // Go waits for this to return, so events stay in order and are stored before the next one arrives.
-    private val client: Client = guarded { Igcore.newClient(session) { raw -> runBlocking { handle(raw) } } }
+    private val client: Client = guarded(NAME) { Igcore.newClient(session) { raw -> runBlocking { handle(raw) } } }
 
     private suspend fun handle(raw: String) {
         val e = json.parseToJsonElement(raw).jsonObject
@@ -45,9 +40,9 @@ class InstagramProvider(
     override fun diagnostics(): String = client.diagnostics()
 
     private suspend inline fun <reified T> call(crossinline block: () -> String): T =
-        withContext(Dispatchers.IO) { json.decodeFromString<T>(guarded { block() }) }
+        withContext(Dispatchers.IO) { json.decodeFromString<T>(guarded(NAME) { block() }) }
 
-    private suspend fun run(block: () -> Unit) = withContext(Dispatchers.IO) { guarded(block) }
+    private suspend fun run(block: () -> Unit) = withContext(Dispatchers.IO) { guarded(NAME, block) }
 
     override suspend fun conversations(cursor: String, requests: Boolean) = call<ConversationPage> { client.loadConversations(cursor, requests) }
     override suspend fun conversation(id: String) = call<RemoteConversation> { client.getConversation(id) }
@@ -87,50 +82,6 @@ class InstagramProvider(
             putJsonObject("cookies") { cookies.forEach { (k, v) -> put(k, v) } }
         }.toString()
 
-        private fun <T> guarded(block: () -> T): T = try { block() } catch (e: Exception) { throw toProviderException(e.message.orEmpty()) }
-
-        fun toProviderException(message: String): ProviderException {
-            val code = message.substringBefore(':').takeIf { it in CODES }
-            return ProviderException(code ?: "unknown", if (code != null) message.substringAfter(": ") else message)
-        }
-
-        private val CODES = setOf("challenge", "consent", "suspended", "restricted", "logged_out", "rate_limited", "not_found", "network", "file")
-    }
-}
-
-private fun JsonObject.text(key: String) = get(key)?.jsonPrimitive?.content.orEmpty()
-
-@Serializable
-private data class InboxEvent(val viewer: Person, val conversations: List<RemoteConversation> = emptyList(), val cursor: String = "", val hasMore: Boolean = false)
-
-internal fun parseEvent(e: JsonObject): ProviderEvent? {
-    val conversation = e.text("conversationId")
-    return when (e.text("type")) {
-        "status" -> ProviderEvent.Status(
-            ConnectionStatus(
-                when (e.text("state")) {
-                    "connected" -> ConnectionState.CONNECTED
-                    "connecting" -> ConnectionState.CONNECTING
-                    "reconnecting" -> ConnectionState.RECONNECTING
-                    else -> ConnectionState.NEEDS_ATTENTION
-                },
-                e.text("error"), e.text("detail"), e.text("url"),
-            )
-        )
-        "inbox" -> json.decodeFromJsonElement<InboxEvent>(e).let { ProviderEvent.Inbox(it.viewer, ConversationPage(it.conversations, it.cursor, it.hasMore)) }
-        "message" -> ProviderEvent.NewMessage(json.decodeFromJsonElement(e.getValue("message")))
-        "edit" -> ProviderEvent.Edited(e.text("messageId"), e.text("text"))
-        "delete" -> ProviderEvent.Deleted(e.text("messageId"))
-        "reaction" -> ProviderEvent.Reacted(e.text("messageId"), e.text("senderId"), e.text("emoji"))
-        "read" -> ProviderEvent.Read(conversation, e.text("userId"), e.getValue("timestamp").jsonPrimitive.long)
-        "unread" -> ProviderEvent.Unread(conversation, e.getValue("unread").jsonPrimitive.boolean)
-        "typing" -> ProviderEvent.Typing(e.text("threadId"), e.text("igid"), e.getValue("active").jsonPrimitive.boolean)
-        "conversation" -> ProviderEvent.ConversationChanged(
-            conversation, e["title"]?.jsonPrimitive?.content, e["image"]?.jsonPrimitive?.content,
-            e["muted"]?.jsonPrimitive?.boolean, e["pinned"]?.jsonPrimitive?.boolean,
-        )
-        "conversationDeleted" -> ProviderEvent.ConversationGone(conversation)
-        "refresh" -> ProviderEvent.Refresh(conversation)
-        else -> null
+        private const val NAME = "Instagram"
     }
 }

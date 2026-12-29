@@ -21,6 +21,8 @@ import (
 	"go.mau.fi/util/exhttp"
 	"go.mau.fi/util/jsontime"
 
+	"github.com/hui3412/unfeed/core/logbuf"
+
 	"go.mau.fi/mautrix-meta/pkg/instameow"
 	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"
 	"go.mau.fi/mautrix-meta/pkg/messagix/cookies"
@@ -59,7 +61,7 @@ type Session struct {
 type Client struct {
 	cli      *instameow.Client
 	listener Listener
-	log      *logBuffer
+	log      *logbuf.Buffer
 	ctx      context.Context
 	cancel   context.CancelFunc
 
@@ -86,7 +88,7 @@ func NewClient(sessionJSON string, listener Listener) (*Client, error) {
 	if missing := s.Cookies.GetMissingCookieNames(); len(missing) > 0 {
 		return nil, fmt.Errorf("login incomplete: missing %v", missing)
 	}
-	c := &Client{listener: listener, session: s, log: newLogBuffer()}
+	c := &Client{listener: listener, session: s, log: logbuf.New()}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	logger := zerolog.New(c.log).Level(zerolog.DebugLevel).With().Timestamp().Logger()
 	c.ctx = logger.WithContext(c.ctx)
@@ -114,7 +116,7 @@ func (c *Client) status(state string, err error) {
 	fields := map[string]any{"state": state}
 	if err != nil {
 		code, openURL := describe(err)
-		fields["error"], fields["detail"] = code, c.log.scrub(err.Error())
+		fields["error"], fields["detail"] = code, c.log.Scrub(err.Error())
 		if openURL != "" {
 			fields["url"] = openURL
 		}
@@ -163,7 +165,7 @@ func (c *Client) apiError(err error) error {
 		return nil
 	}
 	code, _ := describe(err)
-	return fmt.Errorf("%s: %s", code, c.log.scrub(err.Error()))
+	return fmt.Errorf("%s: %s", code, c.log.Scrub(err.Error()))
 }
 
 func (c *Client) saveSession() {

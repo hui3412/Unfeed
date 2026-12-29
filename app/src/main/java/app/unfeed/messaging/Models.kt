@@ -3,7 +3,7 @@ package app.unfeed.messaging
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/** Shared by every messaging service. The names match the JSON made by core/igcore. */
+/** Shared by every messaging service. The names match the JSON made by core/. */
 val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; coerceInputValues = true }
 
 @Serializable
@@ -18,7 +18,7 @@ data class Person(
     val storyAt: Long = 0,
     val storySeenAt: Long = 0,
 ) {
-    val displayName get() = name.ifBlank { username.ifBlank { "Instagram user" } }
+    val displayName get() = name.ifBlank { username.ifBlank { "Unknown" } }
     fun hasStory(nowSeconds: Long) = storyAt > nowSeconds - 24 * 3600
 }
 
@@ -71,6 +71,8 @@ data class RemoteMessage(
     val reply: Reply? = null,
     val edited: Boolean = false,
     val forwarded: Boolean = false,
+    /** For disappearing messages, otherwise 0. */
+    val expiresAt: Long = 0,
 )
 
 @Serializable
@@ -91,6 +93,8 @@ data class RemoteConversation(
     val messages: List<RemoteMessage> = emptyList(),
     val cursor: String = "",
     val hasOlder: Boolean = false,
+    /** Only fills in what this phone doesn't know yet, for services that can't be asked for the whole state. */
+    val partial: Boolean = false,
 )
 
 @Serializable
@@ -100,7 +104,7 @@ data class ConversationPage(val conversations: List<RemoteConversation> = emptyL
 data class MessagePage(val messages: List<RemoteMessage> = emptyList(), val cursor: String = "", val hasOlder: Boolean = false)
 
 @Serializable
-data class SentMessage(val id: String, val timestamp: Long)
+data class SentMessage(val id: String, val timestamp: Long, val expiresAt: Long = 0)
 
 @Serializable
 data class MediaItem(

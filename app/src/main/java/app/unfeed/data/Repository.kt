@@ -22,12 +22,14 @@ class Repository(
     private val scope: CoroutineScope,
     private val settings: Settings?,
     private val now: () -> Long = System::currentTimeMillis,
+    service: String = "instagram",
 ) : MessagingProvider.Listener {
     lateinit var provider: MessagingProvider
+    private val state = settings?.AccountState(service)
 
     private val statusFlow = MutableStateFlow(ConnectionStatus(ConnectionState.OFFLINE))
     val status: StateFlow<ConnectionStatus> = statusFlow
-    private val meFlow = MutableStateFlow(settings?.me?.takeIf { it.isNotEmpty() }?.let { runCatching { json.decodeFromString<Person>(it) }.getOrNull() })
+    private val meFlow = MutableStateFlow(state?.me?.takeIf { it.isNotEmpty() }?.let { runCatching { json.decodeFromString<Person>(it) }.getOrNull() })
     val me: StateFlow<Person?> = meFlow
     /** Conversation ID to the names of the people typing. */
     private val typingFlow = MutableStateFlow<Map<String, List<String>>>(emptyMap())
@@ -51,8 +53,8 @@ class Repository(
             is ProviderEvent.Status -> statusFlow.value = event.status
             is ProviderEvent.Inbox -> {
                 meFlow.value = event.me
-                settings?.me = json.encodeToString(event.me)
-                if (settings?.inboxCursor.isNullOrEmpty()) settings?.inboxCursor = event.page.cursor.takeIf { event.page.hasMore } ?: END
+                state?.me = json.encodeToString(event.me)
+                if (state?.inboxCursor.isNullOrEmpty()) state?.inboxCursor = event.page.cursor.takeIf { event.page.hasMore } ?: END
                 event.page.conversations.forEach { store(it, notify = true) }
             }
             is ProviderEvent.NewMessage -> incoming(event.message)
@@ -78,8 +80,21 @@ class Repository(
             }
             is ProviderEvent.ConversationGone -> dao.forget(event.conversationId)
             is ProviderEvent.Refresh -> refreshSoon(event.conversationId)
+            is ProviderEvent.History -> store(event.conversation, complete = true)
+            is ProviderEvent.People -> rename(event.people)
         }
     }
+
+    private suspend fun rename(people: List<Person>) = lock.withLock {
+        val names = people.associateBy { it.id }
+        for (c in dao.allConversations()) {
+            val updated = c.people.map { p -> names[p.id]?.takeIf { it.name.isNotEmpty() }?.let { p.copy(name = it.name, username = it.username.ifEmpty { p.username }) } ?: p }
+            if (updated != c.people) dao.save(c.copy(people = updated))
+        }
+    }
+
+    /** Disappearing messages, and what was made from them. */
+    suspend fun forgetExpired() = dao.expired(now()).forEach { removeMessage(it.id) }
 
     private suspend fun changeConversation(id: String, change: (Conversation) -> Conversation) = lock.withLock {
         dao.conversation(id)?.let { dao.save(change(it)) }
@@ -117,7 +132,12 @@ class Repository(
             dao.save(updated)
             Triple(updated, message, isNew && fromOther)
         }
-        if (known == null) return refreshSoon(remote.conversationId, notify = true)
+        if (known == null) {
+            if (provider.capabilities.serverHistory) return refreshSoon(remote.conversationId, notify = true)
+            // Nobody can be asked for this message again, so the conversation has to exist before it's handled.
+            store(provider.conversation(remote.conversationId), complete = true)
+            return incoming(remote)
+        }
         val (conversation, message, tell) = known
         stopTyping(conversation.id, conversation.person(message.senderId)?.displayName)
         if (tell) onIncoming(conversation, message)
@@ -133,12 +153,12 @@ class Repository(
     }
 
     private fun RemoteMessage.toMessage(old: Message?) = Message(
-        id, conversationId, otid, senderId, timestamp, kind, text,
+        id, conversationId, otid, senderId, timestamp, kind, if (old != null && old.edited && !provider.capabilities.serverHistory) old.text else text,
         attachments.mapIndexed { i, a ->
             val before = old?.attachments?.getOrNull(i)
             if (before != null && before.kind == a.kind && before.localPath.isNotEmpty()) a.copy(localPath = before.localPath) else a
         },
-        share, reactions, reply, edited || (old != null && old.edited), forwarded,
+        share, if (provider.capabilities.serverHistory || old == null) reactions else old.reactions, reply, edited || (old != null && old.edited), forwarded, expiresAt = expiresAt,
     )
 
     /**
@@ -157,10 +177,11 @@ class Repository(
             }
             // Until the whole gap is known, scrolling up continues from where the server's page ended.
             val gap = old == null || (old.cursor.isEmpty() && old.hasOlder) || (remote.messages.isNotEmpty() && fresh.size == remote.messages.size)
+            val kept = old?.takeIf { remote.partial }
             val base = Conversation(
-                remote.id, provider.service, remote.threadId.ifEmpty { old?.threadId.orEmpty() }, remote.group, remote.title, remote.image,
-                remote.users, maxOf(remote.lastActivity, old?.lastActivity ?: 0), if (openConversation == remote.id) 0 else remote.unread,
-                remote.muted, remote.pinned, remote.request,
+                remote.id, provider.service, remote.threadId.ifEmpty { old?.threadId.orEmpty() }, remote.group, remote.title.ifEmpty { kept?.title.orEmpty() }, remote.image.ifEmpty { kept?.image.orEmpty() },
+                remote.users.ifEmpty { kept?.people.orEmpty() }, maxOf(remote.lastActivity, old?.lastActivity ?: 0), if (openConversation == remote.id) 0 else kept?.unread ?: remote.unread,
+                kept?.muted ?: remote.muted, kept?.pinned ?: remote.pinned, remote.request,
                 (old?.readUpTo.orEmpty().keys + remote.readUpTo.keys).associateWith { maxOf(old?.readUpTo?.get(it) ?: 0, remote.readUpTo[it] ?: 0) },
                 if (gap) remote.cursor else old!!.cursor, if (gap) remote.hasOlder || (!complete && remote.cursor.isEmpty()) else old!!.hasOlder,
                 draft = old?.draft.orEmpty(),
@@ -230,13 +251,13 @@ class Repository(
         }
     }
 
-    val hasMoreConversations get() = settings?.inboxCursor.let { !it.isNullOrEmpty() && it != END }
+    val hasMoreConversations get() = state?.inboxCursor.let { !it.isNullOrEmpty() && it != END }
 
     suspend fun loadMoreConversations() {
-        val cursor = settings?.inboxCursor?.takeIf { hasMoreConversations } ?: return
+        val cursor = state?.inboxCursor?.takeIf { hasMoreConversations } ?: return
         val page = provider.conversations(cursor, false)
         page.conversations.forEach { store(it) }
-        settings.inboxCursor = if (page.hasMore) page.cursor else END
+        state.inboxCursor = if (page.hasMore) page.cursor else END
     }
 
     suspend fun loadRequests() = provider.conversations("", true).conversations.forEach { store(it.copy(request = true)) }
@@ -299,7 +320,7 @@ class Repository(
                 val pending = dao.message(message.id) ?: return
                 val existing = dao.message(sent.id)
                 if (existing != null) dao.deleteMessage(message.id)
-                else dao.replacePending(message.id, pending.copy(id = sent.id, timestamp = sent.timestamp.takeIf { it > 0 } ?: pending.timestamp, state = SendState.SENT))
+                else dao.replacePending(message.id, pending.copy(id = sent.id, timestamp = sent.timestamp.takeIf { it > 0 } ?: pending.timestamp, state = SendState.SENT, expiresAt = sent.expiresAt))
             }
         } catch (e: Exception) {
             lock.withLock { dao.message(message.id)?.let { dao.save(it.copy(state = SendState.FAILED)) } }
@@ -324,7 +345,7 @@ class Repository(
             delay(wait)
             conversationWith(person)?.let { return it }
         }
-        throw ProviderException("network", "The message was sent, but the conversation didn't open yet")
+        throw ProviderException("network", "The message was sent, but the conversation didn't open yet", provider.name)
     }
 
     suspend fun react(m: Message, emoji: String) {

@@ -9,7 +9,8 @@ import java.io.File
 /** Fictional chats for trying the app without an account. It never uses the network. */
 class DemoProvider(private val listener: MessagingProvider.Listener, private val scope: CoroutineScope, private val now: () -> Long = System::currentTimeMillis) : MessagingProvider {
     override val service = "demo"
-    override val capabilities = Capabilities()
+    override val name = "The demo"
+    override val capabilities = Capabilities(requests = false)
     private var next = 1
 
     private val me = Person("me", "me", "you", "You")

@@ -1,6 +1,7 @@
 package app.unfeed.data
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -61,6 +62,8 @@ data class Message(
     val edited: Boolean,
     val forwarded: Boolean,
     val state: SendState = SendState.SENT,
+    /** For disappearing messages, otherwise 0. */
+    @ColumnInfo(defaultValue = "0") val expiresAt: Long = 0,
 ) {
     val voice get() = attachments.firstOrNull { it.kind == "audio" }
 }
@@ -99,12 +102,13 @@ class Converters {
 
 @Dao
 interface UnfeedDao {
-    @Query("SELECT * FROM conversations WHERE request = 0 ORDER BY pinned DESC, lastActivity DESC") fun inbox(): Flow<List<Conversation>>
+    @Query("SELECT * FROM conversations WHERE request = 0 AND (lastActivity > 0 OR draft != '') ORDER BY pinned DESC, lastActivity DESC") fun inbox(): Flow<List<Conversation>>
     @Query("SELECT * FROM conversations WHERE request = 1 ORDER BY lastActivity DESC") fun requests(): Flow<List<Conversation>>
     @Query("SELECT * FROM conversations WHERE id = :id") fun watchConversation(id: String): Flow<Conversation?>
     @Query("SELECT * FROM conversations WHERE id = :id") suspend fun conversation(id: String): Conversation?
     @Query("SELECT * FROM conversations WHERE threadId = :id") suspend fun conversationByThread(id: String): Conversation?
     @Query("SELECT * FROM conversations WHERE isGroup = 0") suspend fun directConversations(): List<Conversation>
+    @Query("SELECT * FROM conversations") suspend fun allConversations(): List<Conversation>
     @Upsert suspend fun save(conversation: Conversation)
     @Query("DELETE FROM conversations WHERE id = :id") suspend fun deleteConversationRow(id: String)
     @Query("UPDATE conversations SET draft = :draft WHERE id = :id") suspend fun draft(id: String, draft: String)
@@ -120,6 +124,8 @@ interface UnfeedDao {
     @Upsert suspend fun save(message: Message)
     @Upsert suspend fun save(messages: List<Message>)
     @Query("DELETE FROM messages WHERE id = :id") suspend fun deleteMessage(id: String)
+    @Query("SELECT * FROM messages WHERE expiresAt > 0 AND expiresAt < :now") suspend fun expired(now: Long): List<Message>
+    @Query("SELECT * FROM messages WHERE state = 'SENT' AND attachments LIKE '%\"localPath\":\"_%' OR state != 'SENT'") suspend fun withFiles(): List<Message>
     @Query("DELETE FROM messages WHERE conversationId = :id") suspend fun deleteMessages(id: String)
 
     @Query("SELECT * FROM transcripts WHERE id = :id") suspend fun transcript(id: String): Transcript?
@@ -150,7 +156,7 @@ interface UnfeedDao {
 
 fun likePattern(query: String) = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
-@Database(entities = [Conversation::class, Message::class, Transcript::class], version = 1)
+@Database(entities = [Conversation::class, Message::class, Transcript::class], version = 2, autoMigrations = [AutoMigration(1, 2)])
 @TypeConverters(Converters::class)
 abstract class UnfeedDb : RoomDatabase() {
     abstract fun dao(): UnfeedDao

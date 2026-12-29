@@ -77,6 +77,7 @@ type Message struct {
 	Reply          *Reply        `json:"reply,omitempty"`
 	Edited         bool          `json:"edited,omitempty"`
 	Forwarded      bool          `json:"forwarded,omitempty"`
+	ExpiresAt      int64         `json:"expiresAt,omitempty"` // disappearing messages, in milliseconds
 }
 
 type Conversation struct {
@@ -96,6 +97,8 @@ type Conversation struct {
 	Messages     []*Message       `json:"messages,omitempty"`
 	Cursor       string           `json:"cursor,omitempty"`
 	HasOlder     bool             `json:"hasOlder,omitempty"`
+	// Partial means: fill in what the phone doesn't know yet, and keep the rest.
+	Partial bool `json:"partial,omitempty"`
 }
 
 type MediaItem struct {

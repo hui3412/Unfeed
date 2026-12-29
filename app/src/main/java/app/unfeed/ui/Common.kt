@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -40,15 +42,18 @@ val app: App @Composable get() = LocalContext.current.applicationContext as App
 /** Short messages at the bottom of the screen. */
 val LocalSnackbar = staticCompositionLocalOf { SnackbarHostState() }
 
-fun explain(e: Throwable): String = when ((e as? ProviderException)?.code) {
-    "network" -> "Can't reach Instagram. Check your connection and try again."
-    "rate_limited" -> "Instagram asks to slow down. Wait a few minutes, then try again."
+fun explain(e: Throwable): String = explain((e as? ProviderException)?.code, (e as? ProviderException)?.service.orEmpty(), e)
+
+private fun explain(code: String?, name: String, e: Throwable): String = when (code) {
+    "network" -> "Can't reach $name. Check your connection and try again."
+    "rate_limited" -> "$name asks to slow down. Wait a few minutes, then try again."
     "not_found" -> "This isn't available anymore, or it's private."
-    "logged_out" -> "Instagram signed you out. Sign in again."
-    "challenge", "consent", "suspended", "restricted" -> "Instagram needs you to check something first."
+    "logged_out" -> "$name signed you out. Sign in again."
+    "challenge", "consent", "suspended", "restricted" -> "$name needs you to check something first."
     "file" -> "This file can't be sent. It may be larger than 100 MB."
+    "phone" -> "Enter the number with its country code, like +1 514 555 0199."
     null -> e.message ?: "Something went wrong."
-    else -> "Instagram didn't accept that. Try again."
+    else -> "$name didn't accept that. Try again."
 }
 
 /** Runs something that can fail and says so if it does. */
@@ -73,6 +78,19 @@ fun Avatar(url: String, name: String, size: Dp, modifier: Modifier = Modifier) {
     Box(modifier.size(size).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
         Text(name.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.4f).sp)
         if (url.isNotEmpty()) AsyncImage(url, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+    }
+}
+
+/** Shows which service something belongs to. Only needed with more than one account. */
+@Composable
+fun ServiceBadge(service: String?, size: Dp = 20.dp, modifier: Modifier = Modifier) {
+    val (color, icon, name) = when (service) {
+        "whatsapp" -> Triple(Color(0xFF1B8755), Icons.Rounded.Phone, "WhatsApp")
+        "instagram" -> Triple(Color(0xFFB13A78), Icons.Rounded.PhotoCamera, "Instagram")
+        else -> return
+    }
+    Box(modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(2.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+        Icon(icon, name, Modifier.size(size * 0.55f), tint = Color.White)
     }
 }
 

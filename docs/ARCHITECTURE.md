@@ -9,7 +9,7 @@ MessagingProvider (messaging/)          the same for every service
       |                     |
 InstagramProvider       DemoProvider
       |
-igcore.aar  (core/igcore, Go)
+unfeedcore.aar  (core/igcore, Go)
       |
 mautrix-meta pkg/instameow  ->  Instagram
 ```

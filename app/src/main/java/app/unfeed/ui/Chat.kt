@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.unfeed.Account
+import app.unfeed.App
 import app.unfeed.data.*
 import app.unfeed.messaging.Attachment
 import app.unfeed.messaging.Share
@@ -178,7 +179,7 @@ private fun ChatBar(account: Account, c: Conversation, go: Navigator) {
     TopAppBar(
         title = {
             Row(
-                Modifier.clip(MaterialTheme.shapes.small).clickable { if (c.isGroup) members = true else c.people.firstOrNull()?.let(go::person) }.padding(end = 8.dp),
+                Modifier.clip(MaterialTheme.shapes.small).clickable { if (c.isGroup) members = true else c.people.firstOrNull()?.let { go.person(c.service, it) } }.padding(end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ConversationAvatar(c, 38.dp)
@@ -202,14 +203,14 @@ private fun ChatBar(account: Account, c: Conversation, go: Navigator) {
     )
     if (confirm) AlertDialog(
         { confirm = false }, title = { Text("Delete this conversation?") },
-        text = { Text("It disappears from your Instagram inbox and from this phone. The other people keep their copy.") },
+        text = { Text("It disappears from ${account.provider.name} on all your devices. The other people keep their copy.") },
         confirmButton = { TextButton({ confirm = false; run { account.repository.deleteConversation(c.id); go.back() } }) { Text("Delete") } },
         dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
     )
     if (members) ModalBottomSheet({ members = false }) {
         Text("In this group", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
         LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
-            items(c.people.size) { i -> PersonRow(c.people[i]) { members = false; go.person(c.people[i]) } }
+            items(c.people.size) { i -> PersonRow(c.people[i]) { members = false; go.person(c.service, c.people[i]) } }
         }
     }
 }
@@ -243,7 +244,7 @@ private fun MessageItem(
     Row(Modifier.fillMaxWidth().padding(top = if (joinsAbove) 2.dp else 10.dp), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start, verticalAlignment = Alignment.Bottom) {
         val person = c.person(m.senderId)
         if (!mine && c.isGroup) {
-            if (!joinsBelow && person != null) PersonAvatar(person, 28.dp, Modifier.clickable { go.person(person) }) else Spacer(Modifier.width(28.dp))
+            if (!joinsBelow && person != null) PersonAvatar(person, 28.dp, Modifier.clickable { go.person(c.service, person) }) else Spacer(Modifier.width(28.dp))
             Spacer(Modifier.width(8.dp))
         }
         Column(Modifier.widthIn(max = 300.dp), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
@@ -251,19 +252,19 @@ private fun MessageItem(
             Column(Modifier.clip(shape).background(back).combinedClickable(onLongClickLabel = "Message options", onLongClick = select, onClick = { if (m.state == SendState.FAILED) retry() })) {
                 m.reply?.let { ReplyPreview(it.text.ifBlank { "Earlier message" }, if (it.senderId == myId) "You" else c.person(it.senderId)?.displayName.orEmpty(), front) }
                 val visuals = m.attachments.withIndex().filter { it.value.kind in setOf("image", "video", "gif", "sticker") }
-                if (visuals.isNotEmpty()) Visuals(m, visuals, go, select)
+                if (visuals.isNotEmpty()) Visuals(m, visuals, c.service, go, select)
                 if (m.voice != null) {
-                    VoiceBubble(m, player, front)
-                    if (m.state == SendState.SENT) { val app = app; TranscriptView(m.id, transcript, front, go) { app.transcribe(m, it) } }
+                    VoiceBubble(account, m, player, front)
+                    if (m.state == SendState.SENT) { val app = app; TranscriptView(m.id, transcript, front, go) { app.transcribe(account, m, it) } }
                 }
-                m.attachments.filter { it.kind == "file" }.forEach { FileRow(it, front) }
+                m.attachments.forEachIndexed { i, a -> if (a.kind == "file") FileRow(account, m, i, front) }
                 m.share?.let { ShareCard(it, m, front, account, go, select) }
                 when {
                     m.kind == "viewonce" || m.kind == "unsupported" -> Text(
-                        if (m.kind == "viewonce") "View-once photo or video. Open Instagram to see it." else "Unfeed can't show this message. Open Instagram to see it.",
+                        if (m.kind == "viewonce") "View-once photo or video. Open ${account.provider.name} to see it." else "Unfeed can't show this message. Open ${account.provider.name} to see it.",
                         Modifier.padding(horizontal = 14.dp, vertical = 10.dp), color = front.copy(alpha = 0.75f), style = MaterialTheme.typography.bodyMedium,
                     )
-                    m.text.isNotEmpty() -> MessageText(m.text, front, account, go)
+                    m.text.isNotEmpty() -> MessageText(m.text, front, go)
                 }
             }
             if (m.reactions.isNotEmpty()) Row(
@@ -296,14 +297,15 @@ private fun ReplyPreview(text: String, who: String, front: Color) = Row(Modifier
 private val links = Regex("https?://[^\\s<>\"]+[^\\s<>\".,;:!?)\\]]")
 
 @Composable
-private fun MessageText(text: String, color: Color, account: Account, go: Navigator) {
+private fun MessageText(text: String, color: Color, go: Navigator) {
+    val app = app
     val open = LocalUriHandler.current
     val styled = remember(text) {
         buildAnnotatedString {
             var at = 0
             for (match in links.findAll(text)) {
                 append(text.substring(at, match.range.first))
-                withLink(LinkAnnotation.Clickable(match.value, TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))) { openLink(match.value, account, go) { runCatching { open.openUri(it) } } }) { append(match.value) }
+                withLink(LinkAnnotation.Clickable(match.value, TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))) { openLink(match.value, app, go) { runCatching { open.openUri(it) } } }) { append(match.value) }
                 at = match.range.last + 1
             }
             append(text.substring(at))
@@ -314,21 +316,22 @@ private fun MessageText(text: String, color: Color, account: Account, go: Naviga
 }
 
 /** Reels, posts and Stories open one at a time in the app. Other links go to the browser. */
-private fun openLink(url: String, account: Account, go: Navigator, browser: (String) -> Unit) {
-    val s = account.provider.posts?.inspect(url) ?: Share("link", url)
-    if (s.kind == "reel" || s.kind == "post") go.post(s.mediaId, s.url) else if (s.url.isNotEmpty()) browser(s.url)
+private fun openLink(url: String, app: App, go: Navigator, browser: (String) -> Unit) {
+    // An Instagram link in another chat also opens here when Instagram is connected.
+    val s = app.account("instagram")?.provider?.posts?.inspect(url) ?: Share("link", url)
+    if (s.kind == "reel" || s.kind == "post") go.post("instagram", s.mediaId, s.url) else if (s.url.isNotEmpty()) browser(s.url)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Visuals(m: Message, items: List<IndexedValue<Attachment>>, go: Navigator, select: () -> Unit) {
+private fun Visuals(m: Message, items: List<IndexedValue<Attachment>>, service: String, go: Navigator, select: () -> Unit) {
     val single = items.size == 1
     FlowRow(maxItemsInEachRow = 2, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         for ((i, a) in items) {
             val ratio = if (a.width > 0 && a.height > 0) (a.width.toFloat() / a.height).coerceIn(0.6f, 1.8f) else 1f
             val size = if (a.kind == "sticker") Modifier.size(140.dp) else if (single) Modifier.width(260.dp).aspectRatio(ratio) else Modifier.size(140.dp)
-            Box(size.combinedClickable(onLongClick = select, onClick = { if (a.kind == "image" || a.kind == "video") go.media(m.id, i) }).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                val source: Any = a.localPath.takeIf { it.isNotEmpty() }?.let(::File) ?: if (a.kind == "gif" || a.kind == "sticker") a.url else a.preview.ifEmpty { a.url }
+            Box(size.combinedClickable(onLongClick = select, onClick = { if (a.kind == "image" || a.kind == "video") go.media(service, m.id, i) }).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                val source: Any = a.localPath.takeIf { it.isNotEmpty() }?.let(::File) ?: if (a.kind == "gif" || a.kind == "sticker") a.url else if (a.kind == "image" && a.preview.startsWith("data:")) a.url else a.preview.ifEmpty { a.url }
                 AsyncImage(source, when (a.kind) { "video" -> "Video"; "gif", "sticker" -> a.name.ifEmpty { a.kind }; else -> "Photo" }, Modifier.matchParentSize(), contentScale = if (a.kind == "sticker") ContentScale.Fit else ContentScale.Crop)
                 if (a.kind == "video") PlayBadge()
             }
@@ -340,12 +343,35 @@ private fun Visuals(m: Message, items: List<IndexedValue<Attachment>>, go: Navig
 fun PlayBadge() = Box(Modifier.size(52.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.PlayArrow, null, Modifier.size(32.dp), tint = Color.White) }
 
 @Composable
-private fun FileRow(a: Attachment, front: Color) {
+private fun FileRow(account: Account, m: Message, index: Int, front: Color) {
+    val app = app
+    val a = m.attachments[index]
     val open = LocalUriHandler.current
-    Row(Modifier.clickable(enabled = a.url.startsWith("https://")) { runCatching { open.openUri(a.url) } }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Rounded.AttachFile, null, tint = front)
+    val context = LocalContext.current
+    val run = rememberAction()
+    var loading by remember { mutableStateOf(false) }
+    Row(Modifier.clickable(enabled = !loading) {
+        if (a.url.startsWith("https://")) runCatching { open.openUri(a.url) }
+        else run { loading = true; try { openFile(context, app.attachmentFile(account, m, index), a.name) } finally { loading = false } }
+    }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = front) else Icon(Icons.Rounded.AttachFile, null, tint = front)
         Text(a.name.ifEmpty { "File" }, Modifier.padding(start = 10.dp), color = front, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** Hands a copy of one file to another app. The name comes from the sender, so only harmless characters are kept. */
+private suspend fun openFile(context: Context, file: File, name: String) {
+    val folder = File(context.cacheDir, "open")
+    val copy = withContext(Dispatchers.IO) {
+        folder.deleteRecursively()
+        folder.mkdirs()
+        file.copyTo(File(folder, name.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").trimStart('.').takeLast(80).ifBlank { "file" }))
+    }
+    val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(copy.extension.lowercase()) ?: "application/octet-stream"
+    if (copy.extension.lowercase() in setOf("apk", "apks", "xapk")) throw IOException("Unfeed doesn't open app files from chats.")
+    val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", copy)
+    try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+    catch (_: android.content.ActivityNotFoundException) { throw IOException("No app on this phone opens this kind of file.") }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -354,8 +380,8 @@ private fun ShareCard(s: Share, m: Message, front: Color, account: Account, go: 
     val open = LocalUriHandler.current
     val click = {
         when (s.kind) {
-            "reel", "post" -> go.post(s.mediaId, s.url, s.title)
-            "story" -> { val owner = Regex("[?&]reel_id=(\\d+)").find(s.url)?.groupValues?.get(1); if (owner != null) go.story(owner, s.author) else Unit }
+            "reel", "post" -> go.post(account.service, s.mediaId, s.url, s.title)
+            "story" -> { val owner = Regex("[?&]reel_id=(\\d+)").find(s.url)?.groupValues?.get(1); if (owner != null) go.story(account.service, owner, s.author) else Unit }
             "profile" -> go.web(WebPurpose.Profile(s.url.substringAfter("instagram.com/").substringBefore('/').substringBefore('?')))
             else -> if (s.url.isNotEmpty()) { runCatching { open.openUri(s.url) }; Unit } else Unit
         }
@@ -403,15 +429,20 @@ private fun MessageMenu(m: Message, mine: Boolean, request: Boolean, close: () -
 }
 
 /** Copies a picked file, because the permission to read it ends with this screen. */
-private suspend fun copyIn(context: Context, folder: File, uri: Uri): Pair<File, String> = withContext(Dispatchers.IO) {
+private suspend fun copyIn(context: Context, folder: File, uri: Uri, onlyJpeg: Boolean): Pair<File, String> = withContext(Dispatchers.IO) {
     val type = context.contentResolver.getType(uri) ?: "application/octet-stream"
     folder.mkdirs()
     val file = File(folder, "${System.currentTimeMillis()}.${MimeTypeMap.getSingleton().getExtensionFromMimeType(type) ?: "bin"}")
     val input = context.contentResolver.openInputStream(uri) ?: throw IOException("This file can't be opened")
     // Instagram takes JPEG, PNG and GIF. Other photo formats, like HEIC and WebP, are converted.
-    if (type.startsWith("image/") && type !in setOf("image/jpeg", "image/png", "image/gif")) {
+    // WhatsApp only takes JPEG. Converting also turns the photo upright and drops the place it was taken.
+    if (type.startsWith("image/") && (onlyJpeg || type !in setOf("image/jpeg", "image/png", "image/gif"))) {
         input.close()
-        val bitmap = android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(context.contentResolver, uri)) { d, _, _ -> d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE }
+        val bitmap = android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
+            d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            val long = maxOf(info.size.width, info.size.height)
+            if (long > 2560) d.setTargetSize(info.size.width * 2560 / long, info.size.height * 2560 / long)
+        }
         val jpeg = File(folder, file.nameWithoutExtension + ".jpg")
         jpeg.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
         jpeg to "image/jpeg"
@@ -429,7 +460,7 @@ private fun Composer(account: Account, c: Conversation, replyTo: Message?, editi
     val run = rememberAction()
     val colors = MaterialTheme.colorScheme
     var text by rememberSaveable(c.id) { mutableStateOf(c.draft) }
-    val recorder = remember { VoiceRecorder(context, app.sentFiles) }
+    val recorder = remember { VoiceRecorder(context, app.sentFiles, account.provider.capabilities.opusVoice) }
     var recording by remember { mutableStateOf(false) }
     var seconds by remember { mutableIntStateOf(0) }
 
@@ -454,7 +485,7 @@ private fun Composer(account: Account, c: Conversation, replyTo: Message?, editi
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
         val reply = replyTo
         clear()
-        uris.forEach { uri -> run { val (file, type) = copyIn(context, app.sentFiles, uri); send { repository.sendFile(c, file, type, null, reply) } } }
+        uris.forEach { uri -> run { val (file, type) = copyIn(context, app.sentFiles, uri, account.provider.capabilities.onlyJpeg); send { repository.sendFile(c, file, type, null, reply) } } }
     }
     val start = { run { recorder.start(); recording = true } }
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) start() else run { throw IOException("Allow the microphone in Android's settings to record voice messages.") } }
@@ -492,7 +523,7 @@ private fun Composer(account: Account, c: Conversation, replyTo: Message?, editi
             val hasText = text.isNotBlank()
             FilledIconButton({
                 when {
-                    recording -> { recording = false; val reply = replyTo; clear(); recorder.stop()?.let { (file, info) -> send { repository.sendFile(c, file, "audio/mp4", info, reply) } } }
+                    recording -> { recording = false; val reply = replyTo; clear(); recorder.stop()?.let { (file, info) -> send { repository.sendFile(c, file, recorder.mime, info, reply) } } }
                     editing != null -> { val m = editing; val new = text.trim(); text = ""; clear(); if (new != m.text) run { repository.edit(m, new) } }
                     hasText -> { val t = text; val reply = replyTo; text = ""; typingSince = 0; clear(); send { repository.send(c, t, reply) } }
                     context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> start()

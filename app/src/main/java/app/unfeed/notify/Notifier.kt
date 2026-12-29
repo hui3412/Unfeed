@@ -19,6 +19,7 @@ import app.unfeed.R
 import app.unfeed.data.Conversation
 import app.unfeed.data.Message
 import app.unfeed.data.Repository
+import app.unfeed.messaging.MessagingProvider
 import kotlinx.coroutines.launch
 import androidx.core.app.Person as NotificationPerson
 
@@ -39,21 +40,21 @@ class Notifier(private val context: Context, private val hideText: () -> Boolean
     private val allowed get() = android.os.Build.VERSION.SDK_INT < 33 ||
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    fun open(conversationId: String?): PendingIntent = PendingIntent.getActivity(
+    fun open(service: String = "", conversationId: String = ""): PendingIntent = PendingIntent.getActivity(
         context, 0,
-        Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData("unfeed:conversation/${conversationId.orEmpty()}".toUri())
+        Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData("unfeed:conversation/$service/$conversationId".toUri())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun action(name: String, conversationId: String, mutable: Boolean) = PendingIntent.getBroadcast(
-        context, 0, Intent(context, NotificationActions::class.java).setAction(name).setData("unfeed:$name/$conversationId".toUri()),
+    private fun action(name: String, c: Conversation, mutable: Boolean) = PendingIntent.getBroadcast(
+        context, 0, Intent(context, NotificationActions::class.java).setAction(name).setData("unfeed:$name/${c.service}/${c.id}".toUri()),
         PendingIntent.FLAG_UPDATE_CURRENT or if (mutable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE,
     )
 
     @Synchronized fun show(c: Conversation, m: Message) {
         if (!allowed || c.muted) return
-        val tag = c.id
+        val tag = c.service + "/" + c.id
         val hidden = hideText()
         val old = manager.activeNotifications.firstOrNull { it.tag == tag }?.notification
         val style = old?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
@@ -63,38 +64,39 @@ class Notifier(private val context: Context, private val hideText: () -> Boolean
         if (c.isGroup) style.conversationTitle = c.displayTitle
         style.addMessage(if (hidden) "New message" else Repository.describe(m), m.timestamp, NotificationPerson.Builder().setName(sender).setKey(m.senderId).build())
         val builder = NotificationCompat.Builder(context, if (c.request) REQUESTS else MESSAGES)
-            .setSmallIcon(R.drawable.ic_notification).setStyle(style).setContentIntent(open(c.id)).setAutoCancel(true)
+            .setSmallIcon(R.drawable.ic_notification).setStyle(style).setContentIntent(open(c.service, c.id)).setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE).setWhen(m.timestamp).setShowWhen(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
         if (!c.request) {
             builder.addAction(
-                NotificationCompat.Action.Builder(0, "Reply", action(REPLY, c.id, true))
+                NotificationCompat.Action.Builder(0, "Reply", action(REPLY, c, true))
                     .addRemoteInput(RemoteInput.Builder(REPLY).setLabel("Message").build())
                     .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).setShowsUserInterface(false).build()
             )
             builder.addAction(
-                NotificationCompat.Action.Builder(0, "Mark as read", action(READ, c.id, false))
+                NotificationCompat.Action.Builder(0, "Mark as read", action(READ, c, false))
                     .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ).setShowsUserInterface(false).build()
             )
         }
         @Suppress("MissingPermission") manager.notify(tag, 1, builder.build())
     }
 
-    fun clear(conversationId: String) = manager.cancel(conversationId, 1)
+    fun clear(service: String, conversationId: String) = manager.cancel("$service/$conversationId", 1)
     fun clearAll() = manager.cancelAll()
 
-    fun accountProblem(show: Boolean) {
-        if (!show) return manager.cancel("account", 2)
+    fun accountProblem(provider: MessagingProvider, show: Boolean) {
+        val tag = "account " + provider.service
+        if (!show) return manager.cancel(tag, 2)
         if (!allowed) return
         val n = NotificationCompat.Builder(context, ACCOUNT).setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Instagram needs your attention").setContentText("Open Unfeed to get your messages again")
-            .setContentIntent(open(null)).setAutoCancel(true).build()
-        @Suppress("MissingPermission") manager.notify("account", 2, n)
+            .setContentTitle("${provider.name} needs your attention").setContentText("Open Unfeed to get your messages again")
+            .setContentIntent(open()).setAutoCancel(true).build()
+        @Suppress("MissingPermission") manager.notify(tag, 2, n)
     }
 
     fun connection(text: String): Notification = NotificationCompat.Builder(context, CONNECTION)
         .setSmallIcon(R.drawable.ic_notification).setContentTitle(text).setOngoing(true).setSilent(true)
-        .setContentIntent(open(null)).setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED).build()
+        .setContentIntent(open()).setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED).build()
 
     companion object {
         const val REPLY = "reply"
@@ -110,18 +112,18 @@ class Notifier(private val context: Context, private val hideText: () -> Boolean
 class NotificationActions : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext as App
-        val id = intent.data?.schemeSpecificPart?.substringAfter('/') ?: return
+        val (service, id) = intent.data?.schemeSpecificPart?.split('/', limit = 3)?.takeIf { it.size == 3 }?.let { it[1] to it[2] } ?: return
         val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notifier.REPLY)?.toString()
         val pending = goAsync()
         app.scope.launch {
             try {
-                val account = app.account ?: return@launch
+                val account = app.account(service) ?: return@launch
                 app.keepConnected("reply", 20_000)
                 val c = account.repository.dao.conversation(id) ?: return@launch
                 if (intent.action == Notifier.REPLY && !text.isNullOrBlank()) runCatching { account.repository.send(c, text, null) }
                 account.repository.markRead(id)
             } finally {
-                app.notifier.clear(id)
+                app.notifier.clear(service, id)
                 pending.finish()
             }
         }

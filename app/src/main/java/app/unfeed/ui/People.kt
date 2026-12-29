@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.outlined.AmpStories
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
@@ -34,11 +35,17 @@ import app.unfeed.data.likePattern
 import app.unfeed.messaging.Person
 import app.unfeed.web.WebPurpose
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 
 @Composable
-fun PersonRow(p: Person, click: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = click).padding(horizontal = 20.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-    PersonAvatar(p, 48.dp)
+fun PersonRow(p: Person, service: String? = null, click: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = click).padding(horizontal = 20.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+    Box {
+        PersonAvatar(p, 48.dp)
+        ServiceBadge(service, 18.dp, Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp))
+    }
     Column(Modifier.padding(start = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(p.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -59,40 +66,47 @@ private fun SearchField(text: String, hint: String, modifier: Modifier = Modifie
     ),
 )
 
+/** A person and the service they were found on. */
+private data class Friend(val service: String, val person: Person) { val key get() = service + "/" + person.id }
+
 @Composable
-fun FriendsScreen(account: Account, go: Navigator) {
-    val chats by remember(account) { account.repository.dao.inbox() }.collectAsStateWithLifecycle(emptyList())
+fun FriendsScreen(accounts: List<Account>, go: Navigator) {
+    val chats = rememberChats(accounts).orEmpty()
     var query by rememberSaveable { mutableStateOf("") }
-    var found by remember { mutableStateOf<List<Person>?>(null) }
+    var found by remember { mutableStateOf<List<Friend>?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     // Direct chats first: those are the people you talk to, not just share a group with.
-    val recent = remember(chats) { chats.sortedBy { it.isGroup }.flatMap { it.people }.distinctBy { it.id } }
+    val recent = remember(chats) { chats.sortedBy { it.isGroup }.flatMap { c -> c.people.map { Friend(c.service, it) } }.distinctBy { it.key } }
 
-    LaunchedEffect(query, account) {
+    LaunchedEffect(query, accounts) {
         found = null
         problem = null
         val q = query.trim().removePrefix("@")
         if (q.length < 2) return@LaunchedEffect
         delay(450)
-        try { found = account.provider.searchPeople(q) } catch (e: CancellationException) { throw e } catch (e: Exception) { problem = explain(e) }
+        coroutineScope {
+            val answers = accounts.map { a -> async { try { a.provider.searchPeople(q).map { Friend(a.service, it) } } catch (e: CancellationException) { throw e } catch (e: Exception) { problem = explain(e); null } } }.awaitAll()
+            if (answers.any { it != null }) found = answers.filterNotNull().flatten()
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
         Text("Friends", Modifier.padding(start = 20.dp, top = 12.dp, bottom = 12.dp), style = MaterialTheme.typography.headlineLarge)
-        SearchField(query, "Find someone by name or username", Modifier.padding(horizontal = 16.dp)) { query = it }
+        SearchField(query, if (accounts.any { it.service == "whatsapp" }) "Name, username or phone number" else "Find someone by name or username", Modifier.padding(horizontal = 16.dp)) { query = it }
         LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
             val q = query.trim().removePrefix("@")
+            fun row(f: Friend) = @Composable { PersonRow(f.person, f.service.takeIf { accounts.size > 1 }) { go.person(f.service, f.person) } }
             if (q.length < 2) {
                 item { Text("Recent", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium) }
-                items(recent, key = { it.id }) { p -> PersonRow(p) { go.person(p) } }
+                items(recent, key = { it.key }) { row(it)() }
             } else {
-                val known = recent.filter { q.lowercase() in it.displayName.lowercase() || q.lowercase() in it.username.lowercase() }
-                items(known, key = { it.id }) { p -> PersonRow(p) { go.person(p) } }
-                val more = found.orEmpty().filter { f -> known.none { it.id == f.id } }
-                items(more, key = { it.id }) { p -> PersonRow(p) { go.person(p) } }
+                val known = recent.filter { (_, p) -> q.lowercase() in p.displayName.lowercase() || q.lowercase() in p.username.lowercase() }
+                items(known, key = { it.key }) { row(it)() }
+                val more = found.orEmpty().filter { f -> known.none { it.key == f.key } }.distinctBy { it.key }
+                items(more, key = { it.key }) { row(it)() }
                 if (found == null && problem == null) item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp)) } }
                 if (problem != null) item { Text(problem!!, Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                if (found != null && known.isEmpty() && more.isEmpty()) item { EmptyState(Icons.Rounded.SearchOff, "Nobody found", "Check the spelling of the username.") }
+                if (found != null && problem == null && known.isEmpty() && more.isEmpty()) item { EmptyState(Icons.Rounded.SearchOff, "Nobody found", "Check the spelling. Phone numbers need the country code.") }
             }
         }
     }
@@ -103,19 +117,19 @@ fun PersonScreen(account: Account, p: Person, go: Navigator) {
     val run = rememberAction()
     var first by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    val demo = account.provider.service == "demo"
+    val service = account.service
     Scaffold(topBar = { BackBar("", go::back) }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
             PersonAvatar(p, 112.dp)
             Text(p.displayName, Modifier.padding(top = 16.dp), style = MaterialTheme.typography.headlineSmall)
-            if (p.username.isNotEmpty()) Text("@${p.username}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (p.username.isNotEmpty() && p.username != p.displayName) Text(handle(p), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(20.dp))
-            Button({ run { busy = true; try { account.repository.conversationWith(p)?.let { go.chat(it.id) } ?: run { first = true } } finally { busy = false } } }, enabled = !busy) {
+            Button({ run { busy = true; try { account.repository.conversationWith(p)?.let { go.chat(service, it.id) } ?: run { first = true } } finally { busy = false } } }, enabled = !busy) {
                 Icon(Icons.AutoMirrored.Rounded.Chat, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Message")
             }
             Spacer(Modifier.height(20.dp))
-            if (!demo) {
-                if (p.igid.isNotEmpty()) LinkRow(Icons.Outlined.AmpStories, "Story", "If they shared one in the last 24 hours") { go.story(p.igid, p.displayName) }
+            if (service == "instagram") {
+                if (p.igid.isNotEmpty()) LinkRow(Icons.Outlined.AmpStories, "Story", "If they shared one in the last 24 hours") { go.story(service, p.igid, p.displayName) }
                 if (p.username.isNotEmpty()) LinkRow(Icons.Outlined.GridView, "Profile and posts", "On Instagram's own page, without the feed") { go.web(WebPurpose.Profile(p.username)) }
             }
         }
@@ -126,7 +140,7 @@ fun PersonScreen(account: Account, p: Person, go: Navigator) {
             { if (!busy) first = false }, title = { Text("Message ${p.displayName}") },
             text = { OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), placeholder = { Text("Your first message") }, maxLines = 5) },
             confirmButton = {
-                TextButton({ run { busy = true; try { val c = account.repository.startConversation(p, text); first = false; go.chat(c.id) } finally { busy = false } } }, enabled = text.isNotBlank() && !busy) { Text(if (busy) "Sending…" else "Send") }
+                TextButton({ run { busy = true; try { val c = account.repository.startConversation(p, text); first = false; go.chat(service, c.id) } finally { busy = false } } }, enabled = text.isNotBlank() && !busy) { Text(if (busy) "Sending…" else "Send") }
             },
             dismissButton = { TextButton({ first = false }, enabled = !busy) { Text("Cancel") } },
         )
@@ -134,24 +148,27 @@ fun PersonScreen(account: Account, p: Person, go: Navigator) {
 }
 
 @Composable
-fun SearchScreen(account: Account, go: Navigator) {
-    val dao = account.repository.dao
-    val chats by remember(account) { dao.inbox() }.collectAsStateWithLifecycle(emptyList())
+fun SearchScreen(accounts: List<Account>, go: Navigator) {
+    val chats = rememberChats(accounts).orEmpty()
     var query by rememberSaveable { mutableStateOf("") }
-    var found by remember { mutableStateOf<List<FoundMessage>>(emptyList()) }
+    var found by remember { mutableStateOf<List<Pair<String, FoundMessage>>>(emptyList()) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
-    LaunchedEffect(query, account) { delay(150); found = if (query.trim().length < 2) emptyList() else dao.search(likePattern(query.trim())) }
+    LaunchedEffect(query, accounts) {
+        delay(150)
+        found = if (query.trim().length < 2) emptyList()
+        else accounts.flatMap { a -> a.repository.dao.search(likePattern(query.trim())).map { a.service to it } }.sortedByDescending { it.second.message.timestamp }
+    }
     val q = query.trim().lowercase()
     val matches = if (q.isEmpty()) emptyList() else chats.filter { c -> q in c.displayTitle.lowercase() || c.people.any { q in it.username.lowercase() } }
     Scaffold(topBar = { BackBar("Search", go::back) }) { padding ->
         Column(Modifier.padding(padding)) {
             SearchField(query, "Conversations, messages, transcripts", Modifier.padding(horizontal = 16.dp).focusRequester(focus)) { query = it }
             LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
-                items(matches, key = { "c" + it.id }) { c -> ConversationRow(c, emptyList()) { go.chat(c.id) } }
-                items(found, key = { it.message.id }) { f ->
-                    val c = chats.firstOrNull { it.id == f.message.conversationId }
-                    Column(Modifier.fillMaxWidth().clickable { go.chat(f.message.conversationId) }.padding(horizontal = 20.dp, vertical = 10.dp)) {
+                items(matches, key = { "c" + it.service + it.id }) { c -> ConversationRow(c, emptyList(), showService = accounts.size > 1) { go.chat(c.service, c.id) } }
+                items(found, key = { it.first + it.second.message.id }) { (service, f) ->
+                    val c = chats.firstOrNull { it.service == service && it.id == f.message.conversationId }
+                    Column(Modifier.fillMaxWidth().clickable { go.chat(service, f.message.conversationId) }.padding(horizontal = 20.dp, vertical = 10.dp)) {
                         Row {
                             Text(c?.displayTitle ?: "Message request", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(shortAgo(f.message.timestamp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -165,23 +182,38 @@ fun SearchScreen(account: Account, go: Navigator) {
     }
 }
 
+/** Instagram has usernames, WhatsApp phone numbers. */
+fun handle(p: Person) = if (p.username.startsWith("+")) p.username else "@" + p.username
+
 @Composable
-fun ProfileScreen(account: Account, go: Navigator) {
-    val me by account.repository.me.collectAsStateWithLifecycle()
-    val demo = account.provider.service == "demo"
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("Profile", Modifier.align(Alignment.Start).padding(start = 20.dp, top = 12.dp, bottom = 20.dp), style = MaterialTheme.typography.headlineLarge)
+fun ProfileScreen(accounts: List<Account>, go: Navigator) = Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+    Text("Profile", Modifier.align(Alignment.Start).padding(start = 20.dp, top = 12.dp, bottom = 20.dp), style = MaterialTheme.typography.headlineLarge)
+    accounts.forEach { a ->
+        val me by a.repository.me.collectAsStateWithLifecycle()
         me?.let { p ->
-            PersonAvatar(p, 96.dp)
+            Box {
+                PersonAvatar(p, 96.dp)
+                if (accounts.size > 1) ServiceBadge(a.service, 28.dp, Modifier.align(Alignment.BottomEnd))
+            }
             Text(p.displayName, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.headlineSmall)
-            if (p.username.isNotEmpty()) Text("@${p.username}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (p.username.isNotEmpty() && p.username != p.displayName) Text(handle(p), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(20.dp))
-            if (!demo) {
-                LinkRow(Icons.Outlined.AmpStories, "My Story", "") { go.story(p.igid, "My Story") }
+            if (a.service == "instagram") {
+                LinkRow(Icons.Outlined.AmpStories, "My Story", "") { go.story(a.service, p.igid, "My Story") }
                 if (p.username.isNotEmpty()) LinkRow(Icons.Outlined.GridView, "My posts", "On Instagram's own page, without the feed") { go.web(WebPurpose.Profile(p.username)) }
+                Spacer(Modifier.height(20.dp))
             }
         }
-        LinkRow(Icons.Outlined.Settings, "Settings", "Transcription, notifications, privacy, storage") { go.settings() }
-        Spacer(Modifier.height(24.dp))
     }
+    AddAccounts(accounts, go)
+    LinkRow(Icons.Outlined.Settings, "Settings", "Transcription, notifications, privacy, storage") { go.settings() }
+    Spacer(Modifier.height(24.dp))
+}
+
+/** Services that aren't connected yet. */
+@Composable
+fun AddAccounts(accounts: List<Account>, go: Navigator) {
+    if (accounts.any { it.service == "demo" }) return
+    if (accounts.none { it.service == "whatsapp" }) LinkRow(Icons.Outlined.PersonAdd, "Add WhatsApp", "Linked like WhatsApp on a computer") { go.whatsApp() }
+    if (accounts.none { it.service == "instagram" }) LinkRow(Icons.Outlined.PersonAdd, "Add Instagram", "") { go.web(WebPurpose.Login) }
 }

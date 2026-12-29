@@ -147,7 +147,7 @@ fun PostScreen(account: Account, route: PostRoute, go: Navigator) {
     val (state, retry) = rememberPost(route) { posts?.post(route.mediaId, route.link) ?: throw IllegalStateException("The demo has no real Reels. With your account, the Reel plays here, and only that one.") }
     val post = (state as? Loaded.Ready)?.post
     var index by rememberSaveable { mutableIntStateOf(0) }
-    val canOpenPage = route.link.startsWith("https://www.instagram.com/") && account.provider.service == "instagram"
+    val canOpenPage = route.link.startsWith("https://www.instagram.com/") && account.service == "instagram"
     var refreshed by remember { mutableStateOf(false) }
     ViewerFrame(post?.author?.ifEmpty { null } ?: "Shared with you", post?.authorName.orEmpty(), go, {
         if (canOpenPage) TextButton({ go.web(WebPurpose.SinglePost(route.link)) }) { Text("Like and comment") }
@@ -186,7 +186,7 @@ private fun Caption(text: String) {
 private fun VideoTranscript(account: Account, id: String, url: String, go: Navigator) {
     val app = app
     val transcript by remember(account, id) { account.repository.dao.watchTranscript(id) }.collectAsStateWithLifecycle(null)
-    TranscriptView(id, transcript, Color.White, go) { english -> app.transcriber.start(id, "", english) { app.media.get(id, url) } }
+    TranscriptView(id, transcript, Color.White, go) { english -> app.transcriber.start(account.repository.dao, id, "", english) { app.file(account, id, url) } }
 }
 
 @Composable
@@ -211,7 +211,7 @@ fun StoryScreen(account: Account, route: StoryRoute, go: Navigator) {
             is Loaded.Ready -> if (item != null) {
                 Item(item, retry)
                 Steps(index, state.post.items.size) { index = it }
-                if (chat != null) TextButton({ go.chat(chat.id) }, Modifier.align(Alignment.CenterHorizontally).padding(8.dp)) { Text("Reply in your conversation") }
+                if (chat != null) TextButton({ go.chat(account.service, chat.id) }, Modifier.align(Alignment.CenterHorizontally).padding(8.dp)) { Text("Reply in your conversation") }
             }
         }
     }
@@ -229,7 +229,15 @@ fun MediaScreen(account: Account, route: MediaRoute, go: Navigator) {
         if (m == null || a == null) return@ViewerFrame
         Box(Modifier.weight(1f).fillMaxWidth()) {
             // Links to files expire after some time; the server gives a new one.
-            if (a.kind == "video") VideoPlayer(source, Modifier.fillMaxSize()) { if (!refreshed) { refreshed = true; run { account.repository.refresh(m.conversationId) } } }
+            if (a.kind == "video" && source.isNotEmpty() && !source.startsWith("https://") && !source.startsWith("file://")) {
+                // Encrypted on WhatsApp's server, so it's downloaded before it plays.
+                val app = app
+                val ready by produceState<Result<File>?>(null, m.id, route.index) { value = runCatching { app.attachmentFile(account, m, route.index) } }
+                when (val result = ready) {
+                    null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    else -> result.fold({ VideoPlayer("file://$it", Modifier.fillMaxSize()) }, { EmptyState(Icons.Rounded.ErrorOutline, "Can't open this", explain(it)) })
+                }
+            } else if (a.kind == "video") VideoPlayer(source, Modifier.fillMaxSize()) { if (!refreshed) { refreshed = true; run { account.repository.refresh(m.conversationId) } } }
             else ZoomableImage(source, "Photo")
         }
         if (a.kind == "video") VideoTranscript(account, "video:${m.id}:${route.index}", a.url, go)

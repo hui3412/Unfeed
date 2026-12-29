@@ -12,6 +12,8 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import app.unfeed.data.*
 import app.unfeed.demo.DemoProvider
 import app.unfeed.instagram.InstagramProvider
+import app.unfeed.messaging.ProviderException
+import app.unfeed.whatsapp.WhatsAppProvider
 import app.unfeed.messaging.ConnectionState
 import app.unfeed.messaging.MessagingProvider
 import app.unfeed.notify.ConnectionService
@@ -21,6 +23,11 @@ import app.unfeed.transcribe.Transcriber
 import app.unfeed.transcribe.WhisperEngine
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import coil3.Uri
+import coil3.decode.DataSource
+import coil3.decode.ImageSource
+import coil3.fetch.Fetcher
+import coil3.fetch.SourceFetchResult
 import coil3.gif.AnimatedImageDecoder
 import coil3.request.crossfade
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -33,13 +40,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
+import okio.Path.Companion.toOkioPath
 import java.io.File
+import java.io.IOException
 
 /** A signed-in account with its own database. */
-class Account(val repository: Repository, val provider: MessagingProvider, val jobs: List<Job>)
+class Account(val repository: Repository, val provider: MessagingProvider, private val jobs: List<Job>) {
+    val service get() = provider.service
+    /** Guarded by [App]. */
+    var connected = false
+    fun stopJobs() = jobs.forEach { it.cancel() }
+}
 
-/** Creates and connects everything. There is one account for now; [Repository] has no global state, so more can be added. */
+/** Creates and connects everything. At most one account per service. */
 class App : Application(), SingletonImageLoader.Factory {
     // A failed background job is not worth a crash.
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, _ -> })
@@ -49,21 +64,28 @@ class App : Application(), SingletonImageLoader.Factory {
     val notifier by lazy { Notifier(this) { settings.now.hideNotificationText } }
     val models by lazy { ModelStore(File(filesDir, "models"), http) }
     val media by lazy { MediaFiles(File(cacheDir, "media"), http) { settings.now.cacheLimitMb } }
-    val transcriber by lazy { Transcriber({ account!!.repository.dao }, WhisperEngine(models, settings, scope), settings, scope) }
+    val transcriber by lazy { Transcriber(WhisperEngine(models, settings, scope), settings, scope) }
 
-    private val accountFlow = MutableStateFlow<Account?>(null)
-    val accounts: StateFlow<Account?> = accountFlow
-    val account get() = accountFlow.value
+    /** Profile pictures from services without plain links. They change now and then, so they aren't kept forever. */
+    private val avatars by lazy { MediaFiles(File(cacheDir, "avatars"), http) { 20 } }
 
-    // The connection stays open while anyone needs it: the screen, the service, a worker or a reply.
+    private val accountsFlow = MutableStateFlow<List<Account>>(emptyList())
+    val accounts: StateFlow<List<Account>> = accountsFlow
+    fun account(service: String) = accountsFlow.value.firstOrNull { it.service == service }
+    /** A WhatsApp account whose code hasn't been entered yet. */
+    private var linking: Account? = null
+
+    // The connections stay open while anyone needs them: the screen, the service, a worker or a reply.
     private val holders = mutableSetOf<String>()
     private var closing: Job? = null
-    private var connected = false
     private val databases = mutableMapOf<String, UnfeedDb>()
 
     override fun onCreate() {
         super.onCreate()
-        if (settings.now.demo) openDemo() else secure.load()?.let { runCatching { openInstagram(it) } }
+        if (settings.now.demo) openDemo() else {
+            secure.load()?.let { runCatching { openInstagram(it) } }
+            if (settings.now.whatsapp) runCatching { add(makeWhatsApp()) }
+        }
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) { hold("screen", true); ConnectionService.update(this@App) }
             override fun onStop(owner: LifecycleOwner) = hold("screen", false)
@@ -72,7 +94,7 @@ class App : Application(), SingletonImageLoader.Factory {
             private var last = 0L
             override fun onAvailable(network: Network) {
                 val now = SystemClock.elapsedRealtime()
-                if (last != 0L && now - last > 3000 && connected) scope.launch { account?.provider?.poke() }
+                if (last != 0L && now - last > 3000) scope.launch { accounts.value.forEach { if (it.connected) it.provider.poke() } }
                 last = now
             }
         })
@@ -81,88 +103,139 @@ class App : Application(), SingletonImageLoader.Factory {
     @Synchronized fun hold(who: String, on: Boolean) {
         if (on) holders += who else holders -= who
         closing?.cancel()
-        val current = account ?: return
-        if (holders.isNotEmpty()) {
-            if (!connected) { connected = true; scope.launch { current.provider.connect() } }
-        } else if (connected) closing = scope.launch {
+        if (who == "screen") accounts.value.forEach(::tellOnline)
+        if (holders.isNotEmpty()) accounts.value.forEach(::connect)
+        else if (accounts.value.any { it.connected }) closing = scope.launch {
             delay(20_000)
             reopen()
         }
     }
 
-    /** A stopped provider can't be started again, so a fresh one waits for the next time it's needed. */
+    private fun connect(a: Account) { if (!a.connected) { a.connected = true; scope.launch(Dispatchers.IO) { a.provider.connect() } } }
+
+    /** Being online is visible to others, so it follows the typing setting. */
+    fun tellOnline(a: Account) { val on = synchronized(this) { "screen" in holders } && settings.now.sendTyping; scope.launch(Dispatchers.IO) { a.provider.setOnline(on) } }
+
+    /** A stopped provider can't be started again, so fresh ones wait for the next time they're needed. */
     @Synchronized private fun reopen() {
         if (holders.isNotEmpty() || settings.now.demo) return
-        closeAccount()
-        secure.load()?.let { openInstagram(it) }
+        for (a in accounts.value.filter { it.connected }) {
+            close(a)
+            runCatching { if (a.service == "whatsapp") add(makeWhatsApp()) else secure.load()?.let { openInstagram(it) } }
+        }
     }
 
     fun keepConnected(who: String, ms: Long) { hold(who, true); scope.launch { delay(ms); hold(who, false) } }
 
-    private fun openInstagram(session: String) = open("instagram") { repository ->
-        InstagramProvider(session, { secure.save(it) }, repository)
-    }
+    private fun openInstagram(session: String) = add(make("instagram") { repository -> InstagramProvider(session, { secure.save(it) }, repository) })
+    private fun openDemo() = add(make("demo") { DemoProvider(it, scope) })
+    private val whatsAppKeys by lazy { File(noBackupFilesDir, "whatsapp").apply { mkdirs() } }
+    private fun makeWhatsApp() = make("whatsapp") { WhatsAppProvider(File(whatsAppKeys, "keys.db"), it, ::finishLinking) }
 
-    private fun openDemo() = open("demo") { DemoProvider(it, scope) }
-
-    @Synchronized private fun open(name: String, make: (Repository) -> MessagingProvider) {
+    private fun make(service: String, provide: (Repository) -> MessagingProvider): Account {
         // One instance per file, so every screen hears about every change.
-        val db = databases.getOrPut(name) { UnfeedDb.open(this, name) }
-        val repository = Repository(db.dao(), scope, settings)
-        val provider = make(repository)
+        val db = synchronized(databases) { databases.getOrPut(service) { UnfeedDb.open(this, service) } }
+        val repository = Repository(db.dao(), scope, settings, service = service)
+        val provider = provide(repository)
         repository.provider = provider
         repository.onIncoming = { c, m ->
             notifier.show(c, m)
-            if (settings.now.autoTranscribe && transcriber.ready && m.voice != null && !c.request) transcribe(m)
+            if (settings.now.autoTranscribe && transcriber.ready && m.voice != null && !c.request) account(service)?.let { transcribe(it, m) }
         }
-        repository.onRead = { notifier.clear(it) }
+        repository.onRead = { notifier.clear(service, it) }
         val watcher = scope.launch {
-            repository.status.collect { notifier.accountProblem(it.state == ConnectionState.NEEDS_ATTENTION && it.error !in setOf("network", "rate_limited")) }
+            repository.status.collect { notifier.accountProblem(provider, it.state == ConnectionState.NEEDS_ATTENTION && it.error !in setOf("network", "rate_limited")) }
         }
-        scope.launch { repository.dao.failInterrupted() }
-        accountFlow.value = Account(repository, provider, listOf(watcher))
-        connected = false
-        if (holders.isNotEmpty()) { connected = true; scope.launch { provider.connect() } }
+        val cleaner = scope.launch {
+            repository.dao.failInterrupted()
+            while (true) { repository.forgetExpired(); delay(60_000) }
+        }
+        return Account(repository, provider, listOf(watcher, cleaner))
     }
 
-    @Synchronized private fun closeAccount() {
-        val old = account ?: return
-        accountFlow.value = null
-        connected = false
-        old.jobs.forEach { it.cancel() }
-        old.repository.setOffline()
-        scope.launch(Dispatchers.IO) { old.provider.disconnect() }
+    @Synchronized private fun add(a: Account) {
+        accountsFlow.value = (accountsFlow.value.filter { it.service != a.service } + a).sortedBy { it.service }
+        tellOnline(a)
+        if (holders.isNotEmpty()) connect(a)
+    }
+
+    @Synchronized private fun close(a: Account) {
+        accountsFlow.value = accountsFlow.value - a
+        a.stopJobs()
+        a.repository.setOffline()
+        scope.launch(Dispatchers.IO) { a.provider.disconnect() }
+    }
+
+    private fun leaveDemo() {
+        account("demo")?.let(::close)
+        settings.update { it.copy(demo = false) }
     }
 
     /** Called after the person signed in on Instagram's own page. */
     fun signIn(cookies: Map<String, String>) {
         val session = InstagramProvider.sessionFromCookies(cookies)
-        closeAccount()
-        settings.update { it.copy(demo = false) }
+        leaveDemo()
+        account("instagram")?.let(::close)
         secure.save(session)
         openInstagram(session)
         ConnectionService.update(this)
     }
 
-    fun startDemo() { closeAccount(); settings.update { it.copy(demo = true) }; settings.clearAccount(); openDemo() }
+    /** Starts linking WhatsApp. The account appears once the code was entered in WhatsApp. */
+    @Synchronized fun startLinking(): WhatsAppProvider {
+        cancelLinking()
+        account("whatsapp")?.let(::close)
+        return makeWhatsApp().also { linking = it }.provider as WhatsAppProvider
+    }
 
-    suspend fun signOut() = withContext(Dispatchers.IO) {
-        val old = account
-        val demo = settings.now.demo
+    /** Leaving the screen. If WhatsApp was linked before, its messages stay readable. */
+    @Synchronized fun cancelLinking() {
+        val a = linking ?: return
+        linking = null
+        a.stopJobs()
+        scope.launch(Dispatchers.IO) { a.provider.disconnect() }
+        if (settings.now.whatsapp) add(makeWhatsApp())
+    }
+
+    private fun finishLinking() {
+        synchronized(this) {
+            val a = linking ?: return
+            linking = null
+            leaveDemo()
+            settings.update { it.copy(whatsapp = true) }
+            a.connected = true
+            add(a)
+        }
+        ConnectionService.update(this)
+    }
+
+    fun startDemo() {
+        accounts.value.forEach(::close)
+        settings.update { it.copy(demo = true) }
+        settings.AccountState("demo").clear()
+        openDemo()
+    }
+
+    suspend fun signOut(a: Account) = withContext(Dispatchers.IO) {
         transcriber.cancelAll()
-        if (!demo) runCatching { old?.provider?.logout() }
-        closeAccount()
-        secure.clear()
-        settings.clearAccount()
-        settings.update { it.copy(demo = false) }
-        notifier.clearAll()
-        val name = if (demo) "demo" else "instagram"
-        databases.getOrPut(name) { UnfeedDb.open(this@App, name) }.clearAllTables()
+        if (a.service != "demo") withTimeoutOrNull(30_000) { runCatching { a.provider.logout() } }
+        close(a)
+        settings.AccountState(a.service).clear()
+        a.repository.dao.withFiles().flatMap { it.attachments }.forEach { if (it.localPath.startsWith(sentFiles.path)) File(it.localPath).delete() }
+        databases.getValue(a.service).clearAllTables()
         media.clear()
-        sentFiles.deleteRecursively()
-        withContext(Dispatchers.Main) {
-            CookieManager.getInstance().removeAllCookies(null)
-            WebStorage.getInstance().deleteAllData()
+        avatars.clear()
+        notifier.clearAll()
+        when (a.service) {
+            "demo" -> settings.update { it.copy(demo = false) }
+            "whatsapp" -> { settings.update { it.copy(whatsapp = false) }; a.provider.disconnect(); whatsAppKeys.listFiles()?.forEach { it.delete() } }
+            else -> {
+                secure.clear()
+                withContext(Dispatchers.Main) {
+                    CookieManager.getInstance().removeAllCookies(null)
+                    WebStorage.getInstance().deleteAllData()
+                }
+            }
         }
         ConnectionService.update(this@App)
     }
@@ -170,24 +243,43 @@ class App : Application(), SingletonImageLoader.Factory {
     /** Files the person recorded or picked, kept so that sending can be tried again. */
     val sentFiles by lazy { File(filesDir, "sent") }
 
-    /** The sound of a voice message. Links expire after a while, so a dead one is refreshed once. */
-    suspend fun voiceFile(message: Message): File {
-        val index = message.attachments.indexOfFirst { it.kind == "audio" || it.kind == "video" }
+    suspend fun file(a: Account, key: String, url: String): File = media.get(key, url, a.provider::download)
+
+    /** For pictures whose link starts with "wa:" or "wa-avatar:". */
+    suspend fun picture(link: String): File {
+        val a = account("whatsapp") ?: linking ?: throw IOException("WhatsApp isn't linked")
+        if (!link.startsWith("wa-avatar:")) return media.get(link.substringAfter(':') + "-0", link, a.provider::download)
+        val week = System.currentTimeMillis() / (7 * 24 * 3_600_000L)
+        // Someone without a picture isn't asked about again until next week either.
+        return avatars.get("$link-$week", link) { url, target -> try { a.provider.download(url, target) } catch (e: ProviderException) { if (e.code == "not_found") target.createNewFile() else throw e } }
+            .also { if (it.length() == 0L) throw IOException("No picture") }
+    }
+
+    /** The file of a photo, video, voice message or document. Links expire after a while, so a dead one is refreshed once. */
+    suspend fun attachmentFile(account: Account, message: Message, index: Int): File {
         val a = message.attachments[index]
         if (a.localPath.isNotEmpty() && File(a.localPath).exists()) return File(a.localPath)
         if (a.url == "demo:voice") return File(cacheDir, "demo.mp3").also { f -> resources.openRawResource(R.raw.demo_voice).use { i -> f.outputStream().use { i.copyTo(it) } } }
-        return try { media.get(message.id + "-" + index, a.url) } catch (e: LinkExpired) {
-            val repository = account!!.repository
+        return try { file(account, message.id + "-" + index, a.url) } catch (e: LinkExpired) {
+            val repository = account.repository
             repository.refresh(message.conversationId)
             val url = repository.dao.message(message.id)?.attachments?.getOrNull(index)?.url.orEmpty()
             if (url == a.url) throw e
-            media.get(message.id + "-" + index, url)
+            file(account, message.id + "-" + index, url)
         }
     }
 
-    fun transcribe(message: Message, toEnglish: Boolean = false) =
-        transcriber.start(message.id, message.conversationId, toEnglish) { voiceFile(message) }
+    suspend fun voiceFile(account: Account, message: Message) = attachmentFile(account, message, message.attachments.indexOfFirst { it.kind == "audio" })
 
-    override fun newImageLoader(context: coil3.PlatformContext) =
-        ImageLoader.Builder(context).components { add(AnimatedImageDecoder.Factory()) }.crossfade(true).build()
+    fun transcribe(account: Account, message: Message, toEnglish: Boolean = false) =
+        transcriber.start(account.repository.dao, message.id, message.conversationId, toEnglish) { voiceFile(account, message) }
+
+    override fun newImageLoader(context: coil3.PlatformContext) = ImageLoader.Builder(context).components {
+        add(AnimatedImageDecoder.Factory())
+        add(Fetcher.Factory<Uri> { data, options, _ ->
+            if (data.scheme == "wa" || data.scheme == "wa-avatar") Fetcher {
+                SourceFetchResult(ImageSource(picture(data.toString()).toOkioPath(), options.fileSystem), null, DataSource.DISK)
+            } else null
+        })
+    }.crossfade(true).build()
 }

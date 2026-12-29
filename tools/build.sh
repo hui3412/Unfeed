@@ -7,7 +7,7 @@ export UNFEED_VERSION=${1:?Give a version number}
 : "${UNFEED_KEYSTORE:?Set it to the signing key, see docs/BUILDING.md}" "${UNFEED_KEYSTORE_PASS_FILE:?}"
 export UNFEED_KEYSTORE UNFEED_KEYSTORE_PASS_FILE ANDROID_HOME=${ANDROID_HOME:-/opt/android-sdk}
 git submodule update --init --depth 1
-[ -f app/libs/igcore.aar ] || core/build-android.sh
+[ -f app/libs/unfeedcore.aar ] || core/build-android.sh
 ./gradlew -q :app:assembleRelease
 mkdir -p build
 cp app/build/outputs/apk/release/app-release.apk "build/Unfeed-$UNFEED_VERSION.apk"

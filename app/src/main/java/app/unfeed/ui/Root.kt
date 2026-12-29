@@ -39,24 +39,27 @@ import kotlinx.serialization.Serializable
 @Serializable object WelcomeRoute
 @Serializable object SearchRoute
 @Serializable object RequestsRoute
-@Serializable data class ChatRoute(val id: String)
-@Serializable data class PersonRoute(val person: String)
+@Serializable object WhatsAppRoute
+/** [service] says which account the rest belongs to. */
+@Serializable data class ChatRoute(val service: String, val id: String)
+@Serializable data class PersonRoute(val service: String, val person: String)
 /** One shared Reel or post. */
-@Serializable data class PostRoute(val mediaId: String, val link: String, val title: String = "")
-@Serializable data class StoryRoute(val igid: String, val name: String)
+@Serializable data class PostRoute(val service: String, val mediaId: String, val link: String, val title: String = "")
+@Serializable data class StoryRoute(val service: String, val igid: String, val name: String)
 /** A photo or video sent in a conversation. */
-@Serializable data class MediaRoute(val messageId: String, val index: Int)
+@Serializable data class MediaRoute(val service: String, val messageId: String, val index: Int)
 @Serializable data class WebRoute(val kind: String, val value: String = "")
 @Serializable data class SettingsRoute(val page: String = "")
 
 /** The places a screen can go, so screens don't need to know about routes. */
 class Navigator(private val nav: NavHostController) {
     fun back() { nav.popBackStack() }
-    fun chat(id: String) = nav.navigate(ChatRoute(id)) { launchSingleTop = true }
-    fun person(p: Person) = nav.navigate(PersonRoute(json.encodeToString(p)))
-    fun post(mediaId: String, link: String, title: String = "") = nav.navigate(PostRoute(mediaId, link, title))
-    fun story(igid: String, name: String) = nav.navigate(StoryRoute(igid, name))
-    fun media(messageId: String, index: Int) = nav.navigate(MediaRoute(messageId, index))
+    fun chat(service: String, id: String) = nav.navigate(ChatRoute(service, id)) { launchSingleTop = true }
+    fun person(service: String, p: Person) = nav.navigate(PersonRoute(service, json.encodeToString(p)))
+    fun post(service: String, mediaId: String, link: String, title: String = "") = nav.navigate(PostRoute(service, mediaId, link, title))
+    fun story(service: String, igid: String, name: String) = nav.navigate(StoryRoute(service, igid, name))
+    fun media(service: String, messageId: String, index: Int) = nav.navigate(MediaRoute(service, messageId, index))
+    fun whatsApp() = nav.navigate(WhatsAppRoute)
     fun search() = nav.navigate(SearchRoute)
     fun requests() = nav.navigate(RequestsRoute)
     fun settings(page: String = "") = nav.navigate(SettingsRoute(page))
@@ -74,18 +77,18 @@ class Navigator(private val nav: NavHostController) {
 }
 
 @Composable
-fun Root(requested: MutableStateFlow<String?>) {
+fun Root(requested: MutableStateFlow<Pair<String, String>?>) {
     val app = app
     val nav = rememberNavController()
     val go = remember(nav) { Navigator(nav) }
     val snackbar = remember { SnackbarHostState() }
-    val account by app.accounts.collectAsStateWithLifecycle()
+    val accounts by app.accounts.collectAsStateWithLifecycle()
     val open by requested.collectAsStateWithLifecycle()
-    val start: Any = remember { if (app.account != null) HomeRoute else WelcomeRoute }
+    val start: Any = remember { if (app.accounts.value.isNotEmpty()) HomeRoute else WelcomeRoute }
 
-    LaunchedEffect(open, account) {
-        val id = open ?: return@LaunchedEffect
-        if (account != null) { requested.value = null; go.chat(id) }
+    LaunchedEffect(open, accounts) {
+        val (service, id) = open ?: return@LaunchedEffect
+        if (accounts.any { it.service == service }) { requested.value = null; go.chat(service, id) }
     }
 
     CompositionLocalProvider(LocalSnackbar provides snackbar) {
@@ -97,14 +100,15 @@ fun Root(requested: MutableStateFlow<String?>) {
                     popEnterTransition = { fadeIn() }, popExitTransition = { slideOutHorizontally { it / 6 } + fadeOut() },
                 ) {
                     composable<WelcomeRoute> { WelcomeScreen(go) }
-                    composable<HomeRoute> { WithAccount(account) { HomeScreen(it, go) } }
-                    composable<SearchRoute> { WithAccount(account) { SearchScreen(it, go) } }
-                    composable<RequestsRoute> { WithAccount(account) { RequestsScreen(it, go) } }
-                    composable<ChatRoute> { e -> WithAccount(account) { ChatScreen(it, e.toRoute<ChatRoute>().id, go) } }
-                    composable<PersonRoute> { e -> WithAccount(account) { PersonScreen(it, json.decodeFromString(e.toRoute<PersonRoute>().person), go) } }
-                    composable<PostRoute> { e -> WithAccount(account) { PostScreen(it, e.toRoute(), go) } }
-                    composable<StoryRoute> { e -> WithAccount(account) { StoryScreen(it, e.toRoute(), go) } }
-                    composable<MediaRoute> { e -> WithAccount(account) { MediaScreen(it, e.toRoute(), go) } }
+                    composable<WhatsAppRoute> { WhatsAppScreen(go) }
+                    composable<HomeRoute> { if (accounts.isNotEmpty()) HomeScreen(accounts, go) }
+                    composable<SearchRoute> { SearchScreen(accounts, go) }
+                    composable<RequestsRoute> { WithAccount(accounts, "instagram") { RequestsScreen(it, go) } }
+                    composable<ChatRoute> { e -> val r = e.toRoute<ChatRoute>(); WithAccount(accounts, r.service) { ChatScreen(it, r.id, go) } }
+                    composable<PersonRoute> { e -> val r = e.toRoute<PersonRoute>(); WithAccount(accounts, r.service) { PersonScreen(it, json.decodeFromString(r.person), go) } }
+                    composable<PostRoute> { e -> val r = e.toRoute<PostRoute>(); WithAccount(accounts, r.service) { PostScreen(it, r, go) } }
+                    composable<StoryRoute> { e -> val r = e.toRoute<StoryRoute>(); WithAccount(accounts, r.service) { StoryScreen(it, r, go) } }
+                    composable<MediaRoute> { e -> val r = e.toRoute<MediaRoute>(); WithAccount(accounts, r.service) { MediaScreen(it, r, go) } }
                     composable<SettingsRoute> { e -> SettingsScreen(e.toRoute<SettingsRoute>().page, go) }
                     composable<WebRoute> { e ->
                         val r = e.toRoute<WebRoute>()
@@ -127,12 +131,12 @@ fun Root(requested: MutableStateFlow<String?>) {
 
 /** While the connection is replaced there is no account for a moment. */
 @Composable
-private fun WithAccount(account: Account?, content: @Composable (Account) -> Unit) {
-    if (account != null) content(account)
+private fun WithAccount(accounts: List<Account>, service: String, content: @Composable (Account) -> Unit) {
+    accounts.firstOrNull { it.service == service }?.let { content(it) }
 }
 
 @Composable
-private fun HomeScreen(account: Account, go: Navigator) {
+private fun HomeScreen(accounts: List<Account>, go: Navigator) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val app = app
     if (Build.VERSION.SDK_INT >= 33) {
@@ -156,9 +160,9 @@ private fun HomeScreen(account: Account, go: Navigator) {
     ) { padding ->
         Box(Modifier.padding(padding)) {
             when (tab) {
-                0 -> InboxScreen(account, go)
-                1 -> FriendsScreen(account, go)
-                else -> ProfileScreen(account, go)
+                0 -> InboxScreen(accounts, go)
+                1 -> FriendsScreen(accounts, go)
+                else -> ProfileScreen(accounts, go)
             }
         }
     }

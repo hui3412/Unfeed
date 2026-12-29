@@ -23,7 +23,9 @@ Never commit it. Android accepts an update only with the same key, so a lost key
 
 ## Update page
 
-`tools/updater/make_update.py` cuts the APK into pieces named by their SHA-256. The page (`tools/updater/web`) finds the pieces the old APK already has, downloads the rest and checks the result. It lives on the `gh-pages` branch, always as a single commit.
+`tools/updater/make_update.py` cuts the APK into pieces named by their SHA-256. The page (`tools/updater/web`) finds the pieces the old APK already has, downloads the rest and checks the result. The app does the same in `update/Updater.kt`, with its own installed file. So the address in `UPDATE_PAGE` and the format of `manifest.json` have to stay readable for older versions.
+
+The page lives on the `gh-pages` branch, always as a single commit.
 
 GitHub Pages must be on: repository Settings > Pages > Deploy from a branch > `gh-pages`, `/ (root)`. For a private repository this needs a paid GitHub plan.
 

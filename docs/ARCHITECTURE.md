@@ -43,5 +43,6 @@ None has to be set up. The app talks to Instagram and WhatsApp, and to Hugging F
 | `…/transcribe` | Models, audio, queue |
 | `…/notify` | Notifications and background connection |
 | `…/web` | Which Instagram pages may open |
+| `…/update` | Builds the new app file from the installed one and the changed parts |
 | `…/ui` | Screens |
 | `tools/` | Release build, update page |

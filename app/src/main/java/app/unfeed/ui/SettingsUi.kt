@@ -14,7 +14,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -39,7 +38,7 @@ fun SettingsScreen(page: String, go: Navigator) {
     val prefs by app.settings.prefs.collectAsStateWithLifecycle()
     fun set(change: (Prefs) -> Prefs) = app.settings.update(change)
     Scaffold(topBar = {
-        BackBar(when (page) { "transcription" -> "Transcription"; "notifications" -> "Notifications"; "privacy" -> "Privacy"; "storage" -> "Storage"; "log" -> "Connection log"; "about" -> "About"; else -> "Settings" }, go::back)
+        BackBar(when (page) { "transcription" -> "Transcription"; "notifications" -> "Notifications"; "privacy" -> "Privacy"; "storage" -> "Storage"; "log" -> "Connection log"; "update" -> "Update"; "about" -> "About"; else -> "Settings" }, go::back)
     }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
             when (page) {
@@ -48,6 +47,7 @@ fun SettingsScreen(page: String, go: Navigator) {
                 "privacy" -> Privacy(prefs, ::set)
                 "storage" -> Storage(prefs, ::set)
                 "log" -> Log()
+                "update" -> UpdatePage()
                 "about" -> About()
                 else -> Main(prefs, ::set, go)
             }
@@ -112,8 +112,9 @@ private fun Main(prefs: Prefs, set: Change, go: Navigator) {
     Item("Privacy", "Read receipts, typing, what is stored where", { go.settings("privacy") })
     Item("Storage", "", { go.settings("storage") })
     Heading("App")
+    Item("Update", "You have version ${BuildConfig.VERSION_CODE}", { go.settings("update") })
     Item("Connection log", "Helps to find out why something doesn't work", { go.settings("log") })
-    Item("About", "Version ${BuildConfig.VERSION_CODE}", { go.settings("about") })
+    Item("About", "", { go.settings("about") })
     Heading("Accounts")
     accounts.forEach { a ->
         val me by a.repository.me.collectAsStateWithLifecycle()
@@ -184,7 +185,7 @@ private fun Privacy(prefs: Prefs, set: Change) {
     Heading("Sent to Instagram and WhatsApp")
     Info("What you write, record, search and open, and read receipts and typing unless you turn them off. They can also see your internet address, as in their own apps. WhatsApp messages stay end-to-end encrypted. Unfeed doesn't report which Stories you watched.")
     Heading("Sent to others")
-    Info("Hugging Face sees your internet address when you download a speech model. Nothing else is sent to anyone: Unfeed has no server, ads or statistics.")
+    Info("Hugging Face sees your internet address when you download a speech model, and GitHub when you open the update page in Settings. Nothing else is sent to anyone: Unfeed has no server, ads or statistics.")
     Heading("Good to know")
     Info("Unfeed is unofficial. Instagram or WhatsApp may interrupt the connection, ask you to confirm it's you, or limit your account.")
 }
@@ -222,9 +223,7 @@ private fun Log() {
 
 @Composable
 private fun About() {
-    val open = LocalUriHandler.current
     Item("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-    Item("Check for updates", "Opens the update page. Only the changed parts are downloaded.", { runCatching { open.openUri(UPDATE_PAGE) } })
     Heading("Made with")
     Info("mautrix-meta by Tulir Asokan (AGPL-3.0), which knows how to talk to Instagram.\nwhatsmeow by Tulir Asokan (MPL-2.0), which does the same for WhatsApp.\nwhisper.cpp by Georgi Gerganov and the Whisper models by OpenAI (MIT).\nAndroid Jetpack, Kotlin, Coil and OkHttp (Apache-2.0).")
     Info("Unfeed itself is AGPL-3.0: anyone who gets the app may also have its source code. It isn't connected to Instagram, WhatsApp or Meta.")

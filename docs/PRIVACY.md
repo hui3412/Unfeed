@@ -23,7 +23,7 @@ None of it goes into Android's backup or a phone-to-phone transfer. The password
 | Instagram | What you send, search and open; read receipts and typing unless turned off; your internet address |
 | WhatsApp | What you send, search and open; read receipts, typing and being online unless turned off; your internet address. Messages are end-to-end encrypted, so WhatsApp can't read them |
 | Hugging Face | Your internet address, only when you download a speech model |
-| GitHub | Your internet address, only when you open the update page. The old app file is read inside the browser and not uploaded |
+| GitHub | Your internet address, only when you open Settings > Update or the website. The app file you have is read on the phone and not uploaded |
 
 Voice messages are never sent to a transcription service.
 
@@ -33,6 +33,7 @@ Voice messages are never sent to a transcription service.
 - Only encrypted connections (HTTPS) are allowed.
 - A document from a chat is only opened when you tap it, in an app on your phone. Unfeed doesn't open app files (APK).
 - The connection log leaves out phone numbers, cookies, tokens, links and message text, and is never saved.
+- Unfeed may ask Android to install its own updates. Nothing is downloaded or installed without a tap, and it doesn't look for updates by itself.
 - Updates are checked against the published SHA-256, and Android only accepts them with the same signing key.
 
 ## Risks

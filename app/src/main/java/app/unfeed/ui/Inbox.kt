@@ -23,7 +23,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -154,7 +153,6 @@ fun ConnectionBanner(account: Account, status: ConnectionStatus, go: Navigator) 
         val colors = MaterialTheme.colorScheme
         val name = account.provider.name
         val whatsApp = account.service == "whatsapp"
-        val uri = LocalUriHandler.current
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(MaterialTheme.shapes.medium)
                 .background(if (problem) colors.errorContainer else colors.surfaceContainer).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
@@ -178,7 +176,7 @@ fun ConnectionBanner(account: Account, status: ConnectionStatus, go: Navigator) 
             if (problem) TextButton({
                 when {
                     status.error == "logged_out" -> if (whatsApp) go.whatsApp() else go.web(WebPurpose.Login)
-                    status.error == "outdated" -> runCatching { uri.openUri(UPDATE_PAGE) }
+                    status.error == "outdated" -> go.settings("update")
                     status.url.isNotEmpty() -> go.web(WebPurpose.Attention(status.url))
                     else -> account.provider.poke()
                 }

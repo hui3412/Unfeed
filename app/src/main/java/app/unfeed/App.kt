@@ -21,6 +21,8 @@ import app.unfeed.notify.Notifier
 import app.unfeed.transcribe.ModelStore
 import app.unfeed.transcribe.Transcriber
 import app.unfeed.transcribe.WhisperEngine
+import app.unfeed.ui.UPDATE_PAGE
+import app.unfeed.update.Updater
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import androidx.annotation.VisibleForTesting
@@ -65,6 +67,7 @@ class App : Application(), SingletonImageLoader.Factory {
     val notifier by lazy { Notifier(this) { settings.now.hideNotificationText } }
     val models by lazy { ModelStore(File(filesDir, "models"), http) }
     val media by lazy { MediaFiles(File(cacheDir, "media"), http) { settings.now.cacheLimitMb } }
+    val updater by lazy { Updater(UPDATE_PAGE, http, File(cacheDir, "update"), { File(applicationInfo.sourceDir) }, packageName, BuildConfig.VERSION_CODE, scope) }
     val transcriber by lazy { Transcriber(WhisperEngine(models, settings, scope), settings, scope) }
 
     /** Profile pictures from services without plain links. They change now and then, so they aren't kept forever. */
@@ -86,6 +89,7 @@ class App : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        scope.launch(Dispatchers.IO) { updater.cleanUp() }
         if (settings.now.demo) openDemo() else {
             secure.load()?.let { runCatching { openInstagram(it) } }
             if (settings.now.whatsapp) runCatching { add(makeWhatsApp()) }

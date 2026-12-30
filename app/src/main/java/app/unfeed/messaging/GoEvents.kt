@@ -52,6 +52,10 @@ internal fun parseEvent(e: JsonObject): ProviderEvent? {
         )
         "conversationDeleted" -> ProviderEvent.ConversationGone(conversation)
         "refresh" -> ProviderEvent.Refresh(conversation)
+        "call" -> ProviderEvent.Call(
+            e.text("callId"), conversation, e.getValue("incoming").jsonPrimitive.boolean,
+            CallState.entries.firstOrNull { it.name.equals(e.text("state"), true) } ?: return null, e.text("reason"),
+        )
         "history" -> ProviderEvent.History(json.decodeFromJsonElement(e.getValue("conversation")))
         "people" -> ProviderEvent.People(json.decodeFromJsonElement(e.getValue("people")))
         else -> null

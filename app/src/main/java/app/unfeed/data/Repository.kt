@@ -40,6 +40,7 @@ class Repository(
     var openConversation: String? = null
     /** Called for messages from other people that arrive while connected. */
     var onIncoming: suspend (Conversation, Message) -> Unit = { _, _ -> }
+    var onCall: suspend (ProviderEvent.Call) -> Unit = {}
     var onRead: (conversationId: String) -> Unit = {}
 
     // Events and answers to requests both change conversations, so only one change happens at a time.
@@ -85,6 +86,7 @@ class Repository(
             is ProviderEvent.Refresh -> refreshSoon(event.conversationId)
             is ProviderEvent.History -> store(event.conversation, complete = true)
             is ProviderEvent.People -> rename(event.people)
+            is ProviderEvent.Call -> onCall(event)
         }
     }
 

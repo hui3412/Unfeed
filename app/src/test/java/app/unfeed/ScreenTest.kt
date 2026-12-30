@@ -6,6 +6,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import app.unfeed.call.CallScreen
+import app.unfeed.call.LiveCall
 import app.unfeed.data.Transcript
 import app.unfeed.data.ThemeMode
 import app.unfeed.demo.DemoProvider
@@ -100,6 +102,7 @@ class ScreenTest {
         override val service = "whatsapp"
         override val name = "WhatsApp"
         override val capabilities = Capabilities(requests = false, serverHistory = false)
+        override val calls: CallsModule? = null
         override fun connect() = runBlocking {
             val sam = Person("15145550199@s.whatsapp.net", "15145550199@s.whatsapp.net", "+15145550199", "Sam")
             listener.onEvent(ProviderEvent.Inbox(Person("me@s.whatsapp.net", "me@s.whatsapp.net", "+15145550100", "Me"), ConversationPage()))
@@ -107,6 +110,51 @@ class ScreenTest {
                 messages = listOf(RemoteMessage("w1", sam.id, senderId = sam.id, timestamp = System.currentTimeMillis(), text = "Hello from WhatsApp")))))
             listener.onEvent(ProviderEvent.Status(ConnectionStatus(ConnectionState.NEEDS_ATTENTION, "logged_out")))
         }
+    }
+
+    private val alex = Person("alex", "alex", "alex.demo", "Alex")
+    private fun until(what: String, ok: () -> Boolean) { val end = System.currentTimeMillis() + 10_000; while (!ok()) { org.junit.Assert.assertTrue(what, System.currentTimeMillis() < end); Thread.sleep(20); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle() } }
+    private fun notes() = org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.NotificationManager::class.java)).activeNotifications.map { it.tag.orEmpty() }
+
+    @Test fun demoCall() {
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        demo(ThemeMode.DARK)
+        rule.onNodeWithText("Alex").performClick(); rule.waitForIdle()
+        rule.onNodeWithContentDescription("Call").performClick()
+        until("the call starts") { app.calls.current.value?.state == CallState.ACTIVE }
+        org.junit.Assert.assertFalse("one at a time", app.calls.start(app.account("demo")!!, "c-emma", alex))
+        app.calls.mute(true); app.calls.speaker(true); org.junit.Assert.assertTrue(app.calls.current.value!!.run { muted && speaker })
+        app.calls.hangUp(); org.junit.Assert.assertEquals("Call ended", app.calls.current.value!!.text)
+        until("the call leaves") { app.calls.current.value == null }
+    }
+
+    @Test fun ringing() {
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.POST_NOTIFICATIONS)
+        demo(ThemeMode.DARK)
+        val a = app.account("demo")!!
+        fun event(id: String, state: CallState, reason: String = "") = runBlocking { a.repository.onEvent(ProviderEvent.Call(id, "c-alex", true, state, reason)) }
+        event("1", CallState.RINGING)
+        org.junit.Assert.assertEquals("Alex", app.calls.current.value!!.person.displayName); org.junit.Assert.assertTrue("ring" in notes())
+        event("2", CallState.ENDED); org.junit.Assert.assertEquals("another call changes nothing", CallState.RINGING, app.calls.current.value!!.state)
+        event("1", CallState.ENDED, "timeout"); org.junit.Assert.assertFalse("ring" in notes()); org.junit.Assert.assertTrue("missed/demo/c-alex" in notes())
+        app.notifier.clearAll()
+        event("3", CallState.RINGING); app.calls.answer(); org.junit.Assert.assertFalse("ring" in notes())
+        event("3", CallState.ACTIVE); org.junit.Assert.assertEquals(CallState.ACTIVE, app.calls.current.value!!.state)
+        event("3", CallState.ENDED, ""); org.junit.Assert.assertEquals("Call ended", app.calls.current.value!!.text)
+        event("4", CallState.RINGING); event("4", CallState.ENDED, "accepted_elsewhere")
+        org.junit.Assert.assertEquals("Answered on another device", app.calls.current.value!!.text); org.junit.Assert.assertTrue("taken elsewhere isn't missed", notes().none { it.startsWith("missed") })
+    }
+
+    private fun callScreen(call: LiveCall) = rule.setContent { UnfeedTheme(ThemeMode.DARK) { CallScreen(call, false, {}, {}, {}, {}) } }
+    private val live = LiveCall("whatsapp", "c", alex, true, "1", CallState.RINGING)
+
+    @Test fun callRinging() { callScreen(live); rule.onNodeWithContentDescription("Answer").assertExists(); rule.onNodeWithContentDescription("Decline").assertExists(); shot("call-ringing") }
+
+    @Test fun callActive() {
+        rule.mainClock.autoAdvance = false // the clock on this screen never rests
+        callScreen(live.copy(state = CallState.ACTIVE, since = System.currentTimeMillis() - 65_000, muted = true))
+        repeat(5) { rule.mainClock.advanceTimeByFrame() }
+        rule.onNodeWithContentDescription("Hang up").assertExists(); rule.onNodeWithContentDescription("Unmute").assertExists(); shot("call-active")
     }
 
     @Test fun callLinks() {
@@ -123,7 +171,8 @@ class ScreenTest {
         rule.onNodeWithText("Sam").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Message").fetchSemanticsNodes().isNotEmpty() }
         shot("two-chat")
-        rule.onNodeWithContentDescription("Call in WhatsApp").performClick(); rule.waitForIdle()
+        rule.onNodeWithContentDescription("Call").performClick(); rule.onNodeWithText("Call inside Unfeed?").assertExists(); shot("call-offer")
+        rule.onNodeWithText("Open WhatsApp").performClick(); rule.waitForIdle()
         org.robolectric.Shadows.shadowOf(app).nextStartedActivity.let { org.junit.Assert.assertEquals("https://wa.me/15145550199", it.dataString); org.junit.Assert.assertEquals("com.whatsapp", it.`package`) }
         rule.onNodeWithContentDescription("Back").performClick()
         rule.onNodeWithText("Profile").performClick(); shot("two-profile")

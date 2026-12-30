@@ -63,7 +63,7 @@ func (l *Buffer) Write(p []byte) (int, error) {
 			return ""
 		}
 		if s, ok := v.(string); ok {
-			return l.Scrub(s)
+			return numberRE.ReplaceAllString(l.Scrub(s), "[number]")
 		}
 		b, _ := json.Marshal(v)
 		return l.Scrub(string(b))

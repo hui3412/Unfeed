@@ -26,6 +26,8 @@ unfeedcore.aar (Go):  core/igcore    core/wacore
 - **Sign-in through a web page.** The app takes the cookies Instagram sets after signing in, as mautrix-meta documents. Automatic password entry, captcha solving and pretending to be Instagram's Android app are left out on purpose.
 - **Whisper is compiled in, models are downloaded.** Audio is cut at pauses into pieces of up to 24 seconds. The language is found per piece, which allows switching between English and French.
 
+- **Calls are a separate part that is off by default.** `core/wacore/calls.go` connects `core/meowcaller` to the WhatsApp connection only if the setting is on. Kotlin's `call/` folder holds the state, the sound and the call screen. Sound crosses as 16-bit mono at 16 kHz.
+
 ## External infrastructure
 
 None has to be set up. The app talks to Instagram and WhatsApp, and to Hugging Face for speech models. The update page is a set of plain files on GitHub Pages.
@@ -35,11 +37,13 @@ None has to be set up. The app talks to Instagram and WhatsApp, and to Hugging F
 | Path | |
 |---|---|
 | `core/` | Go engine and its build script |
+| `core/meowcaller` | Adapted copy of the call library |
 | `third_party/whisper.cpp` | Git submodule |
 | `app/src/main/cpp` | Bridge from Kotlin to Whisper |
 | `app/src/main/java/app/unfeed/messaging` | Interface for services |
 | `…/instagram`, `…/whatsapp`, `…/demo` | The providers |
 | `…/data` | Database, session, settings, media files |
+| `…/call` | The one current call: state, sound, screen, background service |
 | `…/transcribe` | Models, audio, queue |
 | `…/notify` | Notifications and background connection |
 | `…/web` | Which Instagram pages may open |

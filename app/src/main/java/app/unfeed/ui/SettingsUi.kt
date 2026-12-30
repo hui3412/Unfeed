@@ -38,7 +38,7 @@ fun SettingsScreen(page: String, go: Navigator) {
     val prefs by app.settings.prefs.collectAsStateWithLifecycle()
     fun set(change: (Prefs) -> Prefs) = app.settings.update(change)
     Scaffold(topBar = {
-        BackBar(when (page) { "transcription" -> "Transcription"; "notifications" -> "Notifications"; "privacy" -> "Privacy"; "storage" -> "Storage"; "log" -> "Connection log"; "update" -> "Update"; "about" -> "About"; else -> "Settings" }, go::back)
+        BackBar(when (page) { "transcription" -> "Transcription"; "notifications" -> "Notifications"; "privacy" -> "Privacy"; "storage" -> "Storage"; "log" -> "Connection log"; "calls" -> "Calls"; "update" -> "Update"; "about" -> "About"; else -> "Settings" }, go::back)
     }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
             when (page) {
@@ -47,6 +47,7 @@ fun SettingsScreen(page: String, go: Navigator) {
                 "privacy" -> Privacy(prefs, ::set)
                 "storage" -> Storage(prefs, ::set)
                 "log" -> Log()
+                "calls" -> CallsPage(prefs)
                 "update" -> UpdatePage()
                 "about" -> About()
                 else -> Main(prefs, ::set, go)
@@ -109,6 +110,7 @@ private fun Main(prefs: Prefs, set: Change, go: Navigator) {
     Heading("Messages")
     Item("Transcription", "Models, languages", { go.settings("transcription") })
     Item("Notifications", "", { go.settings("notifications") })
+    Item("Calls", "", { go.settings("calls") })
     Item("Privacy", "Read receipts, typing, what is stored where", { go.settings("privacy") })
     Item("Storage", "", { go.settings("storage") })
     Heading("App")
@@ -175,6 +177,19 @@ private fun Notifications(prefs: Prefs, set: Change) {
 }
 
 @Composable
+private fun CallsPage(prefs: Prefs) {
+    val app = app
+    Heading("WhatsApp")
+    Toggle("Call inside Unfeed", "Make and take voice calls. WhatsApp reconnects when you change this.", prefs.calls) { app.setCalls(it) }
+    Info("This is new and unofficial. WhatsApp could block your number for it, calls can fail or lose sound, and it uses more battery. Never rely on it in an emergency.")
+    Info("Calls only ring here while Unfeed is connected, so choose \"At once\" in Notifications. The WhatsApp app rings too. Video and group calls only ring there.")
+    Heading("Instagram")
+    Info("Calls open in the Instagram app. Unfeed can't carry them.")
+    Heading("Try it")
+    Info("In the demo, a call plays back what you say one second later. That shows whether the microphone and speaker work.")
+}
+
+@Composable
 private fun Privacy(prefs: Prefs, set: Change) {
     val app = app
     Heading("What others see")
@@ -225,6 +240,6 @@ private fun Log() {
 private fun About() {
     Item("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
     Heading("Made with")
-    Info("mautrix-meta by Tulir Asokan (AGPL-3.0), which knows how to talk to Instagram.\nwhatsmeow by Tulir Asokan (MPL-2.0), which does the same for WhatsApp.\nwhisper.cpp by Georgi Gerganov and the Whisper models by OpenAI (MIT).\nAndroid Jetpack, Kotlin, Coil and OkHttp (Apache-2.0).")
+    Info("mautrix-meta by Tulir Asokan (AGPL-3.0), which knows how to talk to Instagram.\nwhatsmeow by Tulir Asokan (MPL-2.0), which does the same for WhatsApp.\nmeowcaller by Rajeh Taher (MIT), which carries WhatsApp calls.\nwhisper.cpp by Georgi Gerganov and the Whisper models by OpenAI (MIT).\nAndroid Jetpack, Kotlin, Coil and OkHttp (Apache-2.0).")
     Info("Unfeed itself is AGPL-3.0: anyone who gets the app may also have its source code. It isn't connected to Instagram, WhatsApp or Meta.")
 }

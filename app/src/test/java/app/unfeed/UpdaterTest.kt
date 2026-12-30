@@ -90,6 +90,12 @@ class UpdaterTest {
         updater(site, old, 2).cleanUp(); assertEquals(0, dir.list()!!.size)
     }
 
+    @Test fun `a quick tap on download counts`() = runBlocking {
+        val old = zip("old.apk", "first" to ByteArray(500), "big" to big)
+        publish(zip("new.apk", "big" to big), big, 2)
+        repeat(200) { dir.deleteRecursively(); val u = updater(site, old); u.look(); assertTrue(u.get() is UpdateState.Ready) }
+    }
+
     @Test fun `nothing newer, nothing there`() = runBlocking {
         val old = zip("old.apk", "big" to big)
         assertTrue(updater(site, old).look() is UpdateState.Failed)

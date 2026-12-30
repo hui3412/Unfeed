@@ -27,6 +27,7 @@ sealed interface ProviderEvent {
     data class History(val conversation: RemoteConversation) : ProviderEvent
     /** Names changed. */
     data class People(val people: List<Person>) : ProviderEvent
+    data class Call(val id: String, val conversationId: String, val incoming: Boolean, val state: CallState, val reason: String = "") : ProviderEvent
 }
 
 /** [code] says what went wrong: network, rate_limited, not_found, logged_out, challenge, file... [service] is the name people know. */
@@ -78,6 +79,8 @@ interface MessagingProvider {
     /** Service-specific extras stay out of this interface. */
     val stories: StoriesModule? get() = null
     val posts: PostsModule? get() = null
+    /** Null when this service can't carry calls, or the person hasn't turned them on. */
+    val calls: CallsModule? get() = null
 }
 
 data class VoiceInfo(val durationMs: Int, val waveform: List<Float>)
@@ -91,6 +94,23 @@ data class Capabilities(
     /** Photos have to be JPEG. */
     val onlyJpeg: Boolean = false,
 )
+
+enum class CallState { CALLING, RINGING, CONNECTING, ACTIVE, ENDED }
+
+/** Voice calls with one person. What happens to a call arrives as [ProviderEvent.Call]. Sound is 16-bit mono at 16 kHz. */
+interface CallsModule {
+    suspend fun start(conversationId: String)
+    suspend fun answer(id: String)
+    /** Also declines a call that is still ringing. */
+    suspend fun hangUp(id: String)
+    suspend fun mute(id: String, muted: Boolean)
+    /** Sound from the microphone. */
+    fun hear(pcm: ByteArray)
+    /** Gets the other person's voice. It must return at once. */
+    var speaker: ((ByteArray) -> Unit)?
+    /** The newest call this phone made, or empty. */
+    val lastStarted: String
+}
 
 interface StoriesModule { suspend fun story(profileId: String): Post }
 interface PostsModule {

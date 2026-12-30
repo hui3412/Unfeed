@@ -21,7 +21,7 @@ data class LinkState(val code: String = "", val error: String = "", val linked: 
  * WhatsApp, as one of the linked devices of the person's phone, through the Go library in core/.
  * [database] holds the device's keys. WhatsApp's server keeps no old messages, so everything arrives as events.
  */
-class WhatsAppProvider(database: File, private val listener: MessagingProvider.Listener, private val onLinked: () -> Unit) : MessagingProvider {
+class WhatsAppProvider(database: File, withCalls: Boolean, private val listener: MessagingProvider.Listener, private val onLinked: () -> Unit) : MessagingProvider {
     override val service = "whatsapp"
     override val name = NAME
     override val capabilities = Capabilities(requests = false, serverHistory = false, opusVoice = true, onlyJpeg = true)
@@ -32,8 +32,23 @@ class WhatsAppProvider(database: File, private val listener: MessagingProvider.L
     // Go waits for this to return, so events stay in order and are stored before the next one arrives.
     private val client: Client = guarded(NAME) { Wacore.newClient(database.path) { raw -> runBlocking { handle(raw) } } }
 
+    /** Has to be set up before connecting. Null if it's turned off or doesn't work with this version of the library. */
+    override val calls: CallsModule? = if (withCalls) runCatching { WhatsAppCalls() }.getOrNull() else null
+
+    private inner class WhatsAppCalls : CallsModule {
+        @Volatile override var speaker: ((ByteArray) -> Unit)? = null
+        @Volatile override var lastStarted = ""
+        init { guarded(NAME) { client.enableCalls { pcm -> speaker?.invoke(pcm) } } }
+        override suspend fun start(conversationId: String) { lastStarted = ""; run { client.startCall(conversationId) } }
+        override suspend fun answer(id: String) = run { client.answerCall(id) }
+        override suspend fun hangUp(id: String) = run { client.hangUp(id) }
+        override suspend fun mute(id: String, muted: Boolean) = run { client.muteCall(id, muted) }
+        override fun hear(pcm: ByteArray) = client.hear(pcm)
+    }
+
     private suspend fun handle(raw: String) {
         val e = json.parseToJsonElement(raw).jsonObject
+        if (e.text("type") == "call" && e.text("incoming") == "false") (calls as? WhatsAppCalls)?.lastStarted = e.text("callId")
         when (e.text("type")) {
             "code" -> linkFlow.value = LinkState(e.text("code"))
             // A connection that breaks before there is a code is reported by requestCode instead.

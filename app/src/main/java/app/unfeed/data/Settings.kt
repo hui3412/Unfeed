@@ -24,6 +24,8 @@ data class Prefs(
     val demo: Boolean = false,
     /** WhatsApp is linked. Its keys are in its own database. */
     val whatsapp: Boolean = false,
+    /** WhatsApp calls inside Unfeed. */
+    val calls: Boolean = false,
 )
 
 class Settings(context: Context) {
@@ -40,7 +42,7 @@ class Settings(context: Context) {
             enum("theme", d.theme), store.getBoolean("dynamicColor", d.dynamicColor), enum("sync", d.sync),
             store.getBoolean("hideNotificationText", d.hideNotificationText), store.getBoolean("sendReadReceipts", d.sendReadReceipts),
             store.getBoolean("sendTyping", d.sendTyping), store.getString("model", d.model)!!, store.getBoolean("autoTranscribe", d.autoTranscribe),
-            store.getString("languages", d.languages)!!, store.getInt("cacheLimitMb", d.cacheLimitMb), store.getBoolean("demo", d.demo), store.getBoolean("whatsapp", d.whatsapp),
+            store.getString("languages", d.languages)!!, store.getInt("cacheLimitMb", d.cacheLimitMb), store.getBoolean("demo", d.demo), store.getBoolean("whatsapp", d.whatsapp), store.getBoolean("calls", d.calls),
         )
     }
 
@@ -50,7 +52,7 @@ class Settings(context: Context) {
             putString("theme", p.theme.name); putBoolean("dynamicColor", p.dynamicColor); putString("sync", p.sync.name)
             putBoolean("hideNotificationText", p.hideNotificationText); putBoolean("sendReadReceipts", p.sendReadReceipts)
             putBoolean("sendTyping", p.sendTyping); putString("model", p.model); putBoolean("autoTranscribe", p.autoTranscribe)
-            putString("languages", p.languages); putInt("cacheLimitMb", p.cacheLimitMb); putBoolean("demo", p.demo); putBoolean("whatsapp", p.whatsapp)
+            putString("languages", p.languages); putInt("cacheLimitMb", p.cacheLimitMb); putBoolean("demo", p.demo); putBoolean("whatsapp", p.whatsapp); putBoolean("calls", p.calls)
         }
         state.value = p
     }

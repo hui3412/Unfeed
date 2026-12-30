@@ -57,6 +57,29 @@ class DemoProvider(private val listener: MessagingProvider.Listener, private val
         }
     }
 
+    /** A pretend call that plays back what the microphone hears, one second later. */
+    override val calls = object : CallsModule {
+        private var id = ""
+        private var chat = ""
+        private val sound = ArrayDeque<ByteArray>()
+        override var speaker: ((ByteArray) -> Unit)? = null
+        override val lastStarted get() = id
+        private suspend fun tell(state: CallState, reason: String = "") = listener.onEvent(ProviderEvent.Call(id, chat, false, state, reason))
+        override suspend fun start(conversationId: String) {
+            id = newMessageId(); chat = conversationId
+            val mine = id
+            synchronized(sound) { sound.clear() }
+            for ((state, wait) in listOf(CallState.CALLING to 1500L, CallState.CONNECTING to 500L, CallState.ACTIVE to 0L)) if (id == mine) { tell(state); delay(wait) }
+        }
+        override suspend fun answer(id: String) {}
+        override suspend fun hangUp(id: String) { if (id == this.id) { tell(CallState.ENDED, "hangup"); this.id = "" } }
+        override suspend fun mute(id: String, muted: Boolean) {}
+        override fun hear(pcm: ByteArray) {
+            val old = synchronized(sound) { sound.addLast(pcm); if (sound.sumOf { it.size } > 32_000) sound.removeFirst() else null }
+            if (old != null) speaker?.invoke(old)
+        }
+    }
+
     override fun disconnect() {}
     override fun poke() {}
     override fun newMessageId() = "demo-${now()}-${next++}"

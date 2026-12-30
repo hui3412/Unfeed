@@ -58,6 +58,7 @@ type Client struct {
 	messages  *messageStore
 	listener  Listener
 	log       *logbuf.Buffer
+	calls     *calls // nil unless EnableCalls was called
 	ctx       context.Context
 	cancel    context.CancelFunc
 
@@ -144,6 +145,14 @@ func (c *Client) Disconnect() {
 	c.lock.Unlock()
 	if again {
 		return
+	}
+	if c.calls != nil {
+		c.calls.lock.Lock()
+		call := c.calls.current
+		c.calls.lock.Unlock()
+		if call != nil {
+			_ = call.Hangup()
+		}
 	}
 	c.cancel()
 	c.cli.Disconnect()

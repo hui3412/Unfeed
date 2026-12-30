@@ -2,7 +2,7 @@
 
 Based on reading the source of [mautrix-meta](https://github.com/mautrix/meta) (the code behind Beeper's Instagram bridge) at commit `fcd011b4`, and on building and testing Unfeed. WhatsApp uses [whatsmeow](https://github.com/tulir/whatsmeow), by the same author.
 
-**Nothing here has been tried with a real Instagram or WhatsApp account yet.** "In the bridge" means the bridge's own code does it and Unfeed calls that code. The first sign-in on a real phone is the real test.
+The owner uses version 4 with real accounts and reports that it works. Not every row below has been checked one by one that way. "In the bridge" means the bridge's own code does it and Unfeed calls that code.
 
 - **In the bridge**: supported by mautrix-meta, connected in Unfeed
 - **Unfeed**: works on the phone, doesn't depend on Instagram
@@ -56,8 +56,10 @@ Unfeed joins as one of the up to four linked devices, like WhatsApp on a compute
 | Polls, events, contacts, places | Limited | Shown as text. You can't vote |
 | View-once photos | No | Only shows that there is one. Open it in WhatsApp |
 | Status updates, channels | Left out on purpose | |
-| Calls | Official app | The library can't carry sound or video. The call button opens the chat with that person in WhatsApp. Calls to you ring there too |
-| Creating groups, changing members, group calls | No | Use WhatsApp |
+| Voice calls with one person | Experimental, off by default | Settings > Calls. Carried by [meowcaller](https://github.com/purpshell/meowcaller), a young unofficial library. **No real call has been made with it in Unfeed yet.** It may raise the risk of WhatsApp blocking the number. Never rely on it in an emergency. While it's off, the call button opens WhatsApp |
+| Incoming calls | Experimental | Only ring in Unfeed while it's connected ("At once"). The WhatsApp app rings too |
+| Video and group calls | Official app | They only ring in WhatsApp |
+| Creating groups, changing members | No | Use WhatsApp |
 | Archived chats | Limited | Shown with the others |
 
 ## Notifications
@@ -97,10 +99,13 @@ How reliable "At once" is over days depends on the phone brand and is **not test
 | Release app on an emulated Android 11 phone: demo, settings, update from version 1 to 2 with its data | Works |
 | Updating from inside the app there: download, cancel, install, data kept | Works. The switch that allows installs from Unfeed was set by command, since that Android has no settings app |
 | Call button: the right person and app (simulated Android) | Passed. **Not tested** with the real Instagram and WhatsApp apps |
+| Calls: states, ringing, missed, answered elsewhere, one at a time, the call screens (simulated Android, made-up calls) | Passed |
+| Call engine: call sound format, connecting, and the library's own tests | **Not run** |
+| A real WhatsApp call | **Not tested** |
 | WhatsApp engine in the release app there | Starts and says it can't connect, since WhatsApp is blocked in the test environment. Linking itself is **not tested** |
 | Transcription in the app there | Reads the recording, loads the model and calculates, but was stopped after 25 minutes because the emulator is too slow. **No result seen inside the app yet** |
-| Real Instagram or WhatsApp account | **Not tested** |
-| Real phone, battery, background | **Not tested** |
+| Real Instagram and WhatsApp account, version 4 | Works, says the owner. No details per feature |
+| Battery and background over days | **Not tested** |
 
 ## Left for later versions
 

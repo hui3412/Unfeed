@@ -71,16 +71,19 @@ class Updater(private val page: String, private val http: OkHttpClient, private 
     private fun file(u: Update) = File(dir, "Unfeed-${u.versionCode}.apk")
     private fun piece(c: Chunk) = File(dir, c.sha)
 
-    @Synchronized private fun start(work: suspend CoroutineScope.() -> Unit) {
+    /** Runs one piece of work at a time. Its result only shows once it's over, so that the next tap is never ignored. */
+    @Synchronized private fun start(work: suspend CoroutineScope.() -> UpdateState) {
         if (job?.isActive == true) return
         job = scope.launch(Dispatchers.IO) {
-            try { work() } catch (e: CancellationException) { stateFlow.value = UpdateState.Idle; throw e } catch (e: Exception) {
-                stateFlow.value = UpdateState.Failed(when (e) {
+            val me = coroutineContext[Job]
+            val result = try { work() } catch (e: CancellationException) { UpdateState.Idle } catch (e: Exception) {
+                UpdateState.Failed(when (e) {
                     is Problem -> e.message!!
                     is IOException -> "Check your internet connection and free space, then try again."
                     else -> "The update page sent something Unfeed doesn't understand."
                 })
             }
+            synchronized(this@Updater) { if (job === me) { job = null; stateFlow.value = result } }
         }
     }
 
@@ -93,12 +96,12 @@ class Updater(private val page: String, private val http: OkHttpClient, private 
         }
         val u = json.decodeFromString<Update>(text)
         if (u.format != 1 || u.`package` != app || u.size !in 1..MAX_SIZE || u.packs.any { !PACK.matches(it[0].jsonPrimitive.content) }) throw Problem("This update can't be used by this version. Use the update page in your browser.")
-        if (u.versionCode <= version) { dir.deleteRecursively(); stateFlow.value = UpdateState.Newest; return@start }
+        if (u.versionCode <= version) { dir.deleteRecursively(); return@start UpdateState.Newest }
         val ready = file(u)
-        if (ready.length() == u.size && sha(ready) == u.sha256) { stateFlow.value = UpdateState.Ready(u.versionCode, ready); return@start }
+        if (ready.length() == u.size && sha(ready) == u.sha256) return@start UpdateState.Ready(u.versionCode, ready)
         val p = compare(u)
         plan = p
-        stateFlow.value = UpdateState.Available(u.versionCode, missing(p).sumOf { it.stored.toLong() }, u.size)
+        UpdateState.Available(u.versionCode, missing(p).sumOf { it.stored.toLong() }, u.size)
     }
 
     fun download() = start {
@@ -137,7 +140,7 @@ class Updater(private val page: String, private val http: OkHttpClient, private 
         if (!part.renameTo(apk)) throw IOException()
         dir.listFiles().orEmpty().forEach { if (it != apk) it.delete() }
         plan = null
-        stateFlow.value = UpdateState.Ready(u.versionCode, apk)
+        UpdateState.Ready(u.versionCode, apk)
     }
 
     /** Android refused to install the file. */

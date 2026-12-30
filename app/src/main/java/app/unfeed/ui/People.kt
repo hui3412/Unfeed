@@ -27,7 +27,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.unfeed.Account
@@ -130,10 +129,8 @@ fun PersonScreen(account: Account, p: Person, go: Navigator) {
                 Icon(Icons.AutoMirrored.Rounded.Chat, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Message")
             }
             Spacer(Modifier.height(20.dp))
-            if (service != "demo") {
-                val context = LocalContext.current
-                LinkRow(Icons.Outlined.Call, "Call", "Opens your chat in ${account.provider.name}, where calls happen") { run { openForCall(context, service, account.provider.name, p) } }
-            }
+            val call = rememberCall(account, p)
+            LinkRow(Icons.Outlined.Call, "Call", if (account.provider.calls != null) "" else "Opens your chat in ${account.provider.name}") { call(null) }
             if (service == "instagram") {
                 if (p.igid.isNotEmpty()) LinkRow(Icons.Outlined.AmpStories, "Story", "If they shared one in the last 24 hours") { go.story(service, p.igid, p.displayName) }
                 if (p.username.isNotEmpty()) LinkRow(Icons.Outlined.GridView, "Profile and posts", "On Instagram's own page, without the feed") { go.web(WebPurpose.Profile(p.username)) }

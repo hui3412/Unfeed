@@ -9,6 +9,7 @@ import android.webkit.WebStorage
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import app.unfeed.call.Calls
 import app.unfeed.data.*
 import app.unfeed.demo.DemoProvider
 import app.unfeed.instagram.InstagramProvider
@@ -68,6 +69,7 @@ class App : Application(), SingletonImageLoader.Factory {
     val models by lazy { ModelStore(File(filesDir, "models"), http) }
     val media by lazy { MediaFiles(File(cacheDir, "media"), http) { settings.now.cacheLimitMb } }
     val updater by lazy { Updater(UPDATE_PAGE, http, File(cacheDir, "update"), { File(applicationInfo.sourceDir) }, packageName, BuildConfig.VERSION_CODE, scope) }
+    val calls by lazy { Calls(this) }
     val transcriber by lazy { Transcriber(WhisperEngine(models, settings, scope), settings, scope) }
 
     /** Profile pictures from services without plain links. They change now and then, so they aren't kept forever. */
@@ -138,7 +140,7 @@ class App : Application(), SingletonImageLoader.Factory {
     private fun openInstagram(session: String) = add(make("instagram") { repository -> InstagramProvider(session, { secure.save(it) }, repository) })
     private fun openDemo() = add(make("demo") { DemoProvider(it, scope) })
     private val whatsAppKeys by lazy { File(noBackupFilesDir, "whatsapp").apply { mkdirs() } }
-    private fun makeWhatsApp() = make("whatsapp") { WhatsAppProvider(File(whatsAppKeys, "keys.db"), it, ::finishLinking) }
+    private fun makeWhatsApp() = make("whatsapp") { WhatsAppProvider(File(whatsAppKeys, "keys.db"), settings.now.calls, it, ::finishLinking) }
 
     @VisibleForTesting internal fun make(service: String, provide: (Repository) -> MessagingProvider): Account {
         // One instance per file, so every screen hears about every change.
@@ -150,6 +152,7 @@ class App : Application(), SingletonImageLoader.Factory {
             notifier.show(c, m)
             if (settings.now.autoTranscribe && transcriber.ready && m.voice != null && !c.request) account(service)?.let { transcribe(it, m) }
         }
+        repository.onCall = { e -> account(service)?.let { calls.onEvent(it, e) } }
         repository.onRead = { notifier.clear(service, it) }
         val watcher = scope.launch {
             repository.status.collect { notifier.accountProblem(provider, it.state == ConnectionState.NEEDS_ATTENTION && it.error !in setOf("network", "rate_limited")) }
@@ -172,6 +175,17 @@ class App : Application(), SingletonImageLoader.Factory {
         a.stopJobs()
         a.repository.setOffline()
         scope.launch(Dispatchers.IO) { a.provider.disconnect() }
+    }
+
+    /** Calls are part of the connection, so WhatsApp connects again. */
+    @Synchronized fun setCalls(on: Boolean) {
+        if (settings.now.calls == on) return
+        settings.update { it.copy(calls = on) }
+        val old = account("whatsapp") ?: return
+        old.stopJobs()
+        old.repository.setOffline()
+        // One after the other, since both use the same keys. The chats stay on screen meanwhile.
+        scope.launch(Dispatchers.IO) { old.provider.disconnect(); runCatching { add(makeWhatsApp()) } }
     }
 
     private fun leaveDemo() {

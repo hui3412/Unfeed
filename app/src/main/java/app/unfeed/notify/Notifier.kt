@@ -9,6 +9,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
@@ -16,10 +18,13 @@ import androidx.core.net.toUri
 import app.unfeed.App
 import app.unfeed.MainActivity
 import app.unfeed.R
+import app.unfeed.call.CallActions
+import app.unfeed.call.CallActivity
 import app.unfeed.data.Conversation
 import app.unfeed.data.Message
 import app.unfeed.data.Repository
 import app.unfeed.messaging.MessagingProvider
+import app.unfeed.messaging.Person
 import kotlinx.coroutines.launch
 import androidx.core.app.Person as NotificationPerson
 
@@ -29,6 +34,11 @@ class Notifier(private val context: Context, private val hideText: () -> Boolean
     init {
         context.getSystemService(NotificationManager::class.java).createNotificationChannels(
             listOf(
+                NotificationChannel(CALLS, "Calls", NotificationManager.IMPORTANCE_HIGH).apply {
+                    setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build())
+                    enableVibration(true)
+                },
+                NotificationChannel(ONGOING, "Ongoing call", NotificationManager.IMPORTANCE_LOW),
                 NotificationChannel(MESSAGES, "Messages", NotificationManager.IMPORTANCE_HIGH),
                 NotificationChannel(REQUESTS, "Message requests", NotificationManager.IMPORTANCE_LOW),
                 NotificationChannel(ACCOUNT, "Account problems", NotificationManager.IMPORTANCE_DEFAULT),
@@ -81,6 +91,36 @@ class Notifier(private val context: Context, private val hideText: () -> Boolean
         @Suppress("MissingPermission") manager.notify(tag, 1, builder.build())
     }
 
+    private fun callScreen(answer: Boolean): PendingIntent = PendingIntent.getActivity(
+        context, 0, Intent(context, CallActivity::class.java).setAction(if (answer) CallActivity.ANSWER else null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+    private fun hangUp() = PendingIntent.getBroadcast(context, 0, Intent(context, CallActions::class.java), PendingIntent.FLAG_IMMUTABLE)
+    private fun caller(p: Person?) = NotificationPerson.Builder().setName(p?.displayName ?: "Call").setImportant(true).build()
+
+    fun ring(p: Person) {
+        if (!allowed) return
+        val n = NotificationCompat.Builder(context, CALLS).setSmallIcon(R.drawable.ic_notification).setContentTitle(p.displayName).setContentText("Incoming call")
+            .setStyle(NotificationCompat.CallStyle.forIncomingCall(caller(p), hangUp(), callScreen(true)))
+            .setCategory(NotificationCompat.CATEGORY_CALL).setPriority(NotificationCompat.PRIORITY_MAX).setOngoing(true).setTimeoutAfter(80_000)
+            .setContentIntent(callScreen(false)).setFullScreenIntent(callScreen(false), true).build()
+        n.flags = n.flags or Notification.FLAG_INSISTENT // rings until it's answered
+        @Suppress("MissingPermission") manager.notify("ring", CALL_ID, n)
+    }
+
+    fun stopRinging() = manager.cancel("ring", CALL_ID)
+
+    fun ongoing(p: Person?): Notification = NotificationCompat.Builder(context, ONGOING).setSmallIcon(R.drawable.ic_notification).setContentTitle(p?.displayName ?: "Call").setContentText("Ongoing call")
+        .setStyle(NotificationCompat.CallStyle.forOngoingCall(caller(p), hangUp())).setCategory(NotificationCompat.CATEGORY_CALL).setOngoing(true).setSilent(true)
+        .setContentIntent(callScreen(false)).setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).build()
+
+    fun missed(service: String, conversationId: String, p: Person) {
+        if (!allowed) return
+        val n = NotificationCompat.Builder(context, MESSAGES).setSmallIcon(R.drawable.ic_notification).setContentTitle(p.displayName).setContentText("Missed call")
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL).setAutoCancel(true).setContentIntent(open(service, conversationId)).build()
+        @Suppress("MissingPermission") manager.notify("missed/$service/$conversationId", CALL_ID, n)
+    }
+
     fun clear(service: String, conversationId: String) = manager.cancel("$service/$conversationId", 1)
     fun clearAll() = manager.cancelAll()
 
@@ -102,6 +142,9 @@ class Notifier(private val context: Context, private val hideText: () -> Boolean
         const val REPLY = "reply"
         const val READ = "read"
         const val CONNECTION_ID = 3
+        const val CALL_ID = 4
+        private const val CALLS = "calls"
+        private const val ONGOING = "ongoing"
         private const val MESSAGES = "messages"
         private const val REQUESTS = "requests"
         private const val ACCOUNT = "account"

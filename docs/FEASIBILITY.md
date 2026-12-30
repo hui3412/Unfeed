@@ -24,7 +24,7 @@ Based on reading the source of [mautrix-meta](https://github.com/mautrix/meta) (
 | Finding people | In the bridge | |
 | Searching messages and transcripts | Unfeed | Only what is already saved on the phone |
 | View-once photos | No | Only shows that there is one. Open it in Instagram, so its rules are respected |
-| Calls | No | The bridge has no calls. Use Instagram |
+| Calls | Official app | The bridge can't carry sound or video. The call button opens the chat with that person in Instagram. Calls to you ring there too |
 | Creating groups, changing members | No | Not connected yet |
 
 ## Stories, Reels, Notes, profiles
@@ -56,7 +56,8 @@ Unfeed joins as one of the up to four linked devices, like WhatsApp on a compute
 | Polls, events, contacts, places | Limited | Shown as text. You can't vote |
 | View-once photos | No | Only shows that there is one. Open it in WhatsApp |
 | Status updates, channels | Left out on purpose | |
-| Calls, creating groups, changing members | No | Use WhatsApp |
+| Calls | Official app | The library can't carry sound or video. The call button opens the chat with that person in WhatsApp. Calls to you ring there too |
+| Creating groups, changing members, group calls | No | Use WhatsApp |
 | Archived chats | Limited | Shown with the others |
 
 ## Notifications
@@ -95,6 +96,7 @@ How reliable "At once" is over days depends on the phone brand and is **not test
 | Update page in Chromium: version 1 to 2 | Rebuilt file identical, 11.2 MB downloaded for a 30.7 MB app, because the whole engine changed for WhatsApp. A small change took 2.6 MB |
 | Release app on an emulated Android 11 phone: demo, settings, update from version 1 to 2 with its data | Works |
 | Updating from inside the app there: download, cancel, install, data kept | Works. The switch that allows installs from Unfeed was set by command, since that Android has no settings app |
+| Call button: the right person and app (simulated Android) | Passed. **Not tested** with the real Instagram and WhatsApp apps |
 | WhatsApp engine in the release app there | Starts and says it can't connect, since WhatsApp is blocked in the test environment. Linking itself is **not tested** |
 | Transcription in the app there | Reads the recording, loads the model and calculates, but was stopped after 25 minutes because the emulator is too slow. **No result seen inside the app yet** |
 | Real Instagram or WhatsApp account | **Not tested** |

@@ -192,6 +192,11 @@ private fun ChatBar(account: Account, c: Conversation, go: Navigator) {
         },
         navigationIcon = { IconButton(go::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
         actions = {
+            val person = c.people.singleOrNull()
+            if (!c.isGroup && !c.request && person != null && c.service != "demo") {
+                val context = LocalContext.current
+                IconButton({ run { openForCall(context, c.service, account.provider.name, person) } }) { Icon(Icons.Rounded.Call, "Call in ${account.provider.name}") }
+            }
             IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text(if (c.muted) "Unmute" else "Mute") }, { menu = false; run { account.repository.mute(c.id, !c.muted) } })

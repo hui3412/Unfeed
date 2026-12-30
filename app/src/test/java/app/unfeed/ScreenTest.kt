@@ -109,6 +109,12 @@ class ScreenTest {
         }
     }
 
+    @Test fun callLinks() {
+        fun link(service: String, name: String) = chatLink(service, Person("1", "1", name, "X"))
+        org.junit.Assert.assertEquals("https://ig.me/m/sam.b_1", link("instagram", "sam.b_1"))
+        for ((service, name) in listOf("instagram" to "a/../b", "instagram" to "", "whatsapp" to "+1∙∙∙∙∙∙∙99", "whatsapp" to "", "demo" to "sam")) org.junit.Assert.assertNull(link(service, name))
+    }
+
     @Test fun twoAccounts() {
         demo(ThemeMode.LIGHT)
         app.add(app.make("whatsapp") { Second(DemoProvider(it, app.scope), it) })
@@ -117,6 +123,8 @@ class ScreenTest {
         rule.onNodeWithText("Sam").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Message").fetchSemanticsNodes().isNotEmpty() }
         shot("two-chat")
+        rule.onNodeWithContentDescription("Call in WhatsApp").performClick(); rule.waitForIdle()
+        org.robolectric.Shadows.shadowOf(app).nextStartedActivity.let { org.junit.Assert.assertEquals("https://wa.me/15145550199", it.dataString); org.junit.Assert.assertEquals("com.whatsapp", it.`package`) }
         rule.onNodeWithContentDescription("Back").performClick()
         rule.onNodeWithText("Profile").performClick(); shot("two-profile")
         rule.onNodeWithText("Settings").performClick()

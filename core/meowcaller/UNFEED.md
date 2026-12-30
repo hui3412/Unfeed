@@ -7,4 +7,4 @@ Changed here:
 - It uses `go.mau.fi/whatsmeow`, the original library, instead of the fork `github.com/polymorfa/hypermeow`. So one library handles the account.
 - Tests, examples, documents and the diagnostics server are left out. Its own tests have not been run against this combination.
 
-To update: copy a newer commit the same way, then turn calls on in the app. If `HookError()` fails there, whatsmeow changed the part that calls hook into.
+To update: copy a newer commit the same way, then run `go test ./wacore`. It fails if whatsmeow changed the part that calls hook into.

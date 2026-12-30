@@ -100,7 +100,9 @@ How reliable "At once" is over days depends on the phone brand and is **not test
 | Updating from inside the app there: download, cancel, install, data kept | Works. The switch that allows installs from Unfeed was set by command, since that Android has no settings app |
 | Call button: the right person and app (simulated Android) | Passed. **Not tested** with the real Instagram and WhatsApp apps |
 | Calls: states, ringing, missed, answered elsewhere, one at a time, the call screens (simulated Android, made-up calls) | Passed |
-| Call engine: call sound format, connecting, and the library's own tests | **Not run** |
+| Call engine: refused while off, for groups and offline; sound cutting; a recording through the call's sound format and back (Go tests) | Passed. Loudness over time 0.996 alike, 23 times faster than live on a computer |
+| meowcaller's own tests | **Not run** |
+| Demo call in the release app on an emulated Android 11 phone: start, sound path, background, mute, speaker, hang up | Works. Nobody listened to the sound |
 | A real WhatsApp call | **Not tested** |
 | WhatsApp engine in the release app there | Starts and says it can't connect, since WhatsApp is blocked in the test environment. Linking itself is **not tested** |
 | Transcription in the app there | Reads the recording, loads the model and calculates, but was stopped after 25 minutes because the emulator is too slow. **No result seen inside the app yet** |
